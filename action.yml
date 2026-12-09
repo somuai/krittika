@@ -2,6 +2,10 @@ name: "Krittika Gate Diff Audit"
 description: "Run krittika-gate check-diff on PR diffs in CI to block AI slop, unsafe sinks, and workflow injection."
 author: "Soumyajit Ghosh"
 
+branding:
+  icon: "shield"
+  color: "purple"
+
 inputs:
   diff-file:
     description: "Optional path to a unified diff file. If omitted, generates diff from PR base SHA to HEAD."
