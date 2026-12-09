@@ -1,0 +1,89 @@
+name: "Krittika Gate Diff Audit"
+description: "Run krittika-gate check-diff on PR diffs in CI to block AI slop, unsafe sinks, and workflow injection."
+author: "Soumyajit Ghosh"
+
+inputs:
+  diff-file:
+    description: "Optional path to a unified diff file. If omitted, generates diff from PR base SHA to HEAD."
+    required: false
+    default: ""
+  repo-dir:
+    description: "Repository root directory passed to krittika-gate --repo-dir."
+    required: false
+    default: "."
+  protect-workflows:
+    description: "Block modifications to .github/workflows/*."
+    required: false
+    default: "true"
+  protect-lockfiles:
+    description: "Block modifications to lockfiles."
+    required: false
+    default: "false"
+  max-files:
+    description: "Optional blast-radius cap on modified file count."
+    required: false
+    default: ""
+  max-added-lines:
+    description: "Optional blast-radius cap on added lines."
+    required: false
+    default: ""
+  krittika-gate-ref:
+    description: "Git ref of somuai/krittika-gate to install."
+    required: false
+    default: "main"
+  python-version:
+    description: "Python version for running krittika-gate."
+    required: false
+    default: "3.11"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Install krittika-gate
+      shell: bash
+      run: |
+        python -m pip install --upgrade pip
+        python -m pip install "git+https://github.com/somuai/krittika-gate.git@${{ inputs.krittika-gate-ref }}"
+
+    - name: Run krittika-gate check-diff
+      shell: bash
+      env:
+        INPUT_DIFF_FILE: ${{ inputs.diff-file }}
+        INPUT_REPO_DIR: ${{ inputs.repo-dir }}
+        INPUT_PROTECT_WORKFLOWS: ${{ inputs.protect-workflows }}
+        INPUT_PROTECT_LOCKFILES: ${{ inputs.protect-lockfiles }}
+        INPUT_MAX_FILES: ${{ inputs.max-files }}
+        INPUT_MAX_ADDED_LINES: ${{ inputs.max-added-lines }}
+        PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      run: |
+        set -euo pipefail
+        DIFF_PATH="${INPUT_DIFF_FILE}"
+        if [[ -z "${DIFF_PATH}" ]]; then
+          DIFF_PATH="/tmp/krittika-pr.diff"
+          if [[ -n "${PR_BASE_SHA}" ]]; then
+            git diff "${PR_BASE_SHA}...HEAD" > "${DIFF_PATH}"
+          else
+            git diff HEAD~1...HEAD > "${DIFF_PATH}"
+          fi
+        fi
+
+        CMD=(krittika-gate check-diff --diff-file "${DIFF_PATH}" --repo-dir "${INPUT_REPO_DIR}")
+        if [[ "${INPUT_PROTECT_WORKFLOWS}" == "true" ]]; then
+          CMD+=(--protect-workflows)
+        fi
+        if [[ "${INPUT_PROTECT_LOCKFILES}" == "true" ]]; then
+          CMD+=(--protect-lockfiles)
+        fi
+        if [[ -n "${INPUT_MAX_FILES}" ]]; then
+          CMD+=(--max-files "${INPUT_MAX_FILES}")
+        fi
+        if [[ -n "${INPUT_MAX_ADDED_LINES}" ]]; then
+          CMD+=(--max-added-lines "${INPUT_MAX_ADDED_LINES}")
+        fi
+
+        "${CMD[@]}"

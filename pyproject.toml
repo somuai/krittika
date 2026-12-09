@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "krittika"
+version = "0.1.0"
+description = "Proof-driven, anti-slop multi-agent harness for open-source PRs."
+readme = "README.md"
+license = { file = "LICENSE" }
+authors = [{ name = "Soumyajit Ghosh", email = "somu@users.noreply.github.com" }]
+requires-python = ">=3.9"
+dependencies = []
+
+[project.optional-dependencies]
+gate = ["krittika-gate @ git+https://github.com/somuai/krittika-gate.git"]
+dev = ["pytest>=8.0", "ruff>=0.6"]
+
+[project.scripts]
+krittika = "krittika.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py39"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W"]
