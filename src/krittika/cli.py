@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import shlex
@@ -67,11 +68,154 @@ def _run_gate(gate_bin: str, args: Sequence[str]) -> Tuple[int, Dict[str, Any]]:
     return proc.returncode, payload
 
 
+def _sha256_bytes(data: bytes) -> str:
+    """Return the lowercase SHA-256 hex digest of raw bytes."""
+    return hashlib.sha256(data).hexdigest()
+
+
+def _git_rev_parse(repo_dir: Path, ref: str) -> Optional[str]:
+    """Resolve a git ref to its full commit SHA, or None if unavailable."""
+    proc = subprocess.run(
+        ["git", "-C", str(repo_dir), "rev-parse", "--verify", ref],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        return None
+    sha = proc.stdout.strip()
+    return sha or None
+
+
+def _git_diff_bytes(repo_dir: Path, base_ref: Optional[str]) -> bytes:
+    """Return unified diff bytes against base_ref (or HEAD), or empty bytes if unavailable."""
+    target_ref = base_ref or "HEAD"
+    if _git_rev_parse(repo_dir, target_ref) is None:
+        return b""
+    proc = subprocess.run(
+        ["git", "-C", str(repo_dir), "diff", target_ref],
+        capture_output=True,
+        check=False,
+    )
+    return proc.stdout if proc.returncode == 0 else b""
+
+
+def _is_unsupported_subcommand(payload: Dict[str, Any], subcommand: str) -> bool:
+    """Return True if krittika-gate rejected subcommand as an older CLI without it."""
+    stderr = str(payload.get("stderr", "")).lower()
+    raw_stdout = str(payload.get("raw_stdout", "")).lower()
+    combined = f"{stderr}\n{raw_stdout}"
+    sub_lower = subcommand.lower()
+    return (
+        ("invalid choice" in combined and sub_lower in combined)
+        or ("unrecognized arguments" in combined and sub_lower in combined)
+        or ("unknown command" in combined and sub_lower in combined)
+    )
+
+
+def _run_audit_or_fallback(
+    gate_bin: str,
+    diff_file: Path,
+    base_log: Path,
+    patch_log: Path,
+    repo_dir: Optional[Path] = None,
+    pr_body_file: Optional[Path] = None,
+    protect_workflows: bool = False,
+    protect_lockfiles: bool = False,
+    allow_skipped: bool = False,
+) -> Tuple[int, str, Dict[str, Any]]:
+    """Run krittika-gate audit-bundle, falling back to check-diff + check-proof on older gates."""
+    audit_args: List[str] = [
+        "audit-bundle",
+        "--diff-file",
+        str(diff_file),
+        "--red-log",
+        str(base_log),
+        "--green-log",
+        str(patch_log),
+    ]
+    if repo_dir is not None:
+        audit_args.extend(["--repo-dir", str(repo_dir)])
+    if pr_body_file is not None:
+        audit_args.extend(["--pr-body-file", str(pr_body_file)])
+    if protect_workflows:
+        audit_args.append("--protect-workflows")
+    if protect_lockfiles:
+        audit_args.append("--protect-lockfiles")
+    if allow_skipped:
+        audit_args.append("--allow-skipped")
+
+    audit_rc, audit_payload = _run_gate(gate_bin, audit_args)
+    if audit_rc != 0 and _is_unsupported_subcommand(audit_payload, "audit-bundle"):
+        diff_args: List[str] = ["check-diff", "--diff-file", str(diff_file)]
+        if repo_dir is not None:
+            diff_args.extend(["--repo-dir", str(repo_dir)])
+        if pr_body_file is not None:
+            diff_args.extend(["--pr-body-file", str(pr_body_file)])
+        if protect_workflows:
+            diff_args.append("--protect-workflows")
+        if protect_lockfiles:
+            diff_args.append("--protect-lockfiles")
+
+        proof_args: List[str] = [
+            "check-proof",
+            "--red-log",
+            str(base_log),
+            "--green-log",
+            str(patch_log),
+        ]
+        if allow_skipped:
+            proof_args.append("--allow-skipped")
+
+        diff_rc, diff_payload = _run_gate(gate_bin, diff_args)
+        proof_rc, proof_payload = _run_gate(gate_bin, proof_args)
+        passed = diff_rc == 0 and proof_rc == 0
+        return (
+            0 if passed else 2,
+            "check-diff+check-proof",
+            {"check_diff": diff_payload, "check_proof": proof_payload},
+        )
+
+    return (
+        0 if audit_rc == 0 else 2,
+        "audit-bundle",
+        {"audit_bundle": audit_payload},
+    )
+
+
+def _write_proof_receipt(
+    receipt_path: Path,
+    base_sha: Optional[str],
+    head_sha: Optional[str],
+    diff_sha256: str,
+    base_exit: Optional[int],
+    patch_exit: Optional[int],
+    passed: bool,
+    gate_mode: str,
+) -> Dict[str, Any]:
+    """Write a deterministic proof_receipt.json binding git SHAs, diff hash, and exit codes."""
+    receipt: Dict[str, Any] = {
+        "base_exit": base_exit,
+        "base_sha": base_sha,
+        "diff_sha256": diff_sha256,
+        "gate_mode": gate_mode,
+        "head_sha": head_sha,
+        "passed": passed,
+        "patch_exit": patch_exit,
+    }
+    receipt_path.parent.mkdir(parents=True, exist_ok=True)
+    receipt_path.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return receipt
+
+
 def _run_prove(args: argparse.Namespace) -> int:
-    """Capture Red-on-Base and Green-on-Patch logs and verify via krittika-gate check-proof."""
+    """Capture Red-on-Base and Green-on-Patch logs, audit via krittika-gate, and write proof_receipt.json."""
     repo_dir = args.repo_dir.resolve()
-    base_log = args.base_log or (repo_dir / ".krittika" / "red.log")
-    patch_log = args.patch_log or (repo_dir / ".krittika" / "green.log")
+    krittika_dir = repo_dir / ".krittika"
+    base_log = args.base_log or (krittika_dir / "red.log")
+    patch_log = args.patch_log or (krittika_dir / "green.log")
+    diff_file = args.diff_file or (krittika_dir / "pr.diff")
+    receipt_path = args.receipt or (krittika_dir / "proof_receipt.json")
     base_log.parent.mkdir(parents=True, exist_ok=True)
     patch_log.parent.mkdir(parents=True, exist_ok=True)
 
@@ -174,31 +318,74 @@ def _run_prove(args: argparse.Namespace) -> int:
         )
         return 2
 
-    gate_args: List[str] = [
-        "check-proof",
-        "--red-log",
-        str(base_log),
-        "--green-log",
-        str(patch_log),
-    ]
-    if args.allow_skipped:
-        gate_args.append("--allow-skipped")
+    if args.diff_file is None:
+        diff_file.parent.mkdir(parents=True, exist_ok=True)
+        diff_bytes = _git_diff_bytes(repo_dir, args.base_ref)
+        diff_file.write_bytes(diff_bytes)
+    else:
+        diff_bytes = diff_file.read_bytes()
 
-    gate_rc, gate_payload = _run_gate(gate_bin, gate_args)
-    result = {
-        "passed": gate_rc == 0,
+    gate_rc, gate_mode, gate_payloads = _run_audit_or_fallback(
+        gate_bin=gate_bin,
+        diff_file=diff_file,
+        base_log=base_log,
+        patch_log=patch_log,
+        repo_dir=repo_dir,
+        pr_body_file=args.pr_body_file,
+        protect_workflows=args.protect_workflows,
+        protect_lockfiles=args.protect_lockfiles,
+        allow_skipped=args.allow_skipped,
+    )
+    passed = gate_rc == 0
+    base_sha = _git_rev_parse(repo_dir, args.base_ref or "HEAD")
+    head_sha = _git_rev_parse(repo_dir, "HEAD")
+    receipt = _write_proof_receipt(
+        receipt_path=receipt_path,
+        base_sha=base_sha,
+        head_sha=head_sha,
+        diff_sha256=_sha256_bytes(diff_bytes),
+        base_exit=base_rc,
+        patch_exit=patch_rc,
+        passed=passed,
+        gate_mode=gate_mode,
+    )
+
+    result: Dict[str, Any] = {
+        "passed": passed,
         "base_returncode": base_rc,
         "patch_returncode": patch_rc,
         "base_log": str(base_log),
         "patch_log": str(patch_log),
-        "check_proof": gate_payload,
+        "diff_file": str(diff_file),
+        "receipt_file": str(receipt_path),
+        "proof_receipt": receipt,
+        "gate_mode": gate_mode,
+        **gate_payloads,
     }
     print(json.dumps(result, indent=2))
-    return 0 if gate_rc == 0 else 2
+    return 0 if passed else 2
+
+
+def _read_existing_exit_codes(receipt_path: Path) -> Tuple[Optional[int], Optional[int]]:
+    """Read prior base_exit/patch_exit from an existing receipt if available."""
+    if not receipt_path.exists():
+        return None, None
+    try:
+        data = json.loads(receipt_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None, None
+    if not isinstance(data, dict):
+        return None, None
+    base_exit = data.get("base_exit")
+    patch_exit = data.get("patch_exit")
+    return (
+        base_exit if isinstance(base_exit, int) and not isinstance(base_exit, bool) else None,
+        patch_exit if isinstance(patch_exit, int) and not isinstance(patch_exit, bool) else None,
+    )
 
 
 def _run_verify(args: argparse.Namespace) -> int:
-    """Verify both diff anti-slop rules and Red->Green proof logs via krittika-gate."""
+    """Verify diff and proof logs via krittika-gate audit-bundle (or fallback) and write receipt."""
     gate_bin = _resolve_gate_bin(args.gate_bin)
     if not gate_bin:
         print(
@@ -212,40 +399,52 @@ def _run_verify(args: argparse.Namespace) -> int:
         )
         return 2
 
-    diff_args: List[str] = ["check-diff", "--diff-file", str(args.diff_file)]
-    if args.repo_dir is not None:
-        diff_args.extend(["--repo-dir", str(args.repo_dir)])
-    if args.pr_body_file is not None:
-        diff_args.extend(["--pr-body-file", str(args.pr_body_file)])
-    if args.protect_workflows:
-        diff_args.append("--protect-workflows")
-    if args.protect_lockfiles:
-        diff_args.append("--protect-lockfiles")
-
-    proof_args: List[str] = [
-        "check-proof",
-        "--red-log",
-        str(args.base_log),
-        "--green-log",
-        str(args.patch_log),
-    ]
-    if args.allow_skipped:
-        proof_args.append("--allow-skipped")
-
-    diff_rc, diff_payload = _run_gate(gate_bin, diff_args)
-    proof_rc, proof_payload = _run_gate(gate_bin, proof_args)
-    passed = diff_rc == 0 and proof_rc == 0
-
-    print(
-        json.dumps(
-            {
-                "passed": passed,
-                "check_diff": diff_payload,
-                "check_proof": proof_payload,
-            },
-            indent=2,
-        )
+    repo_dir = args.repo_dir.resolve() if args.repo_dir is not None else None
+    receipt_path = args.receipt or (
+        (repo_dir / ".krittika" / "proof_receipt.json")
+        if repo_dir is not None
+        else (args.diff_file.parent / "proof_receipt.json")
     )
+
+    gate_rc, gate_mode, gate_payloads = _run_audit_or_fallback(
+        gate_bin=gate_bin,
+        diff_file=args.diff_file,
+        base_log=args.base_log,
+        patch_log=args.patch_log,
+        repo_dir=repo_dir,
+        pr_body_file=args.pr_body_file,
+        protect_workflows=args.protect_workflows,
+        protect_lockfiles=args.protect_lockfiles,
+        allow_skipped=args.allow_skipped,
+    )
+    passed = gate_rc == 0
+
+    prev_base_exit, prev_patch_exit = _read_existing_exit_codes(receipt_path)
+    base_exit = args.base_exit if args.base_exit is not None else prev_base_exit
+    patch_exit = args.patch_exit if args.patch_exit is not None else prev_patch_exit
+    base_sha = _git_rev_parse(repo_dir, args.base_ref or "HEAD") if repo_dir is not None else None
+    head_sha = _git_rev_parse(repo_dir, "HEAD") if repo_dir is not None else None
+    diff_sha256 = _sha256_bytes(args.diff_file.read_bytes())
+
+    receipt = _write_proof_receipt(
+        receipt_path=receipt_path,
+        base_sha=base_sha,
+        head_sha=head_sha,
+        diff_sha256=diff_sha256,
+        base_exit=base_exit,
+        patch_exit=patch_exit,
+        passed=passed,
+        gate_mode=gate_mode,
+    )
+
+    result: Dict[str, Any] = {
+        "passed": passed,
+        "receipt_file": str(receipt_path),
+        "proof_receipt": receipt,
+        "gate_mode": gate_mode,
+        **gate_payloads,
+    }
+    print(json.dumps(result, indent=2))
     return 0 if passed else 2
 
 
@@ -259,7 +458,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     prove_cmd = sub.add_parser(
         "prove",
-        help="Capture Red-on-Base and Green-on-Patch logs and verify via krittika-gate check-proof.",
+        help="Capture Red-on-Base and Green-on-Patch logs, audit via krittika-gate, and write receipt.",
     )
     prove_cmd.add_argument("--base-cmd", default=None, help="Command to run on base (expected to fail).")
     prove_cmd.add_argument("--patch-cmd", default=None, help="Command to run on patch (expected to pass).")
@@ -268,20 +467,29 @@ def build_parser() -> argparse.ArgumentParser:
     prove_cmd.add_argument("--repo-dir", type=Path, default=Path("."), help="Repository root directory.")
     prove_cmd.add_argument("--base-log", type=Path, default=None, help="Output path for Red-on-Base log.")
     prove_cmd.add_argument("--patch-log", type=Path, default=None, help="Output path for Green-on-Patch log.")
+    prove_cmd.add_argument("--diff-file", type=Path, default=None, help="Optional unified diff file path.")
+    prove_cmd.add_argument("--pr-body-file", type=Path, default=None, help="Optional PR body markdown file.")
+    prove_cmd.add_argument("--protect-workflows", action="store_true", help="Block .github/workflows edits.")
+    prove_cmd.add_argument("--protect-lockfiles", action="store_true", help="Block lockfile edits.")
+    prove_cmd.add_argument("--receipt", type=Path, default=None, help="Output path for proof_receipt.json.")
     prove_cmd.add_argument("--allow-skipped", action="store_true", help="Allow skipped tests in green log.")
     prove_cmd.add_argument("--gate-bin", default=None, help="Path to krittika-gate executable.")
 
     verify_cmd = sub.add_parser(
         "verify",
-        help="Run krittika-gate check-diff and check-proof on existing artifacts.",
+        help="Run krittika-gate audit-bundle (or check-diff + check-proof fallback) and write receipt.",
     )
     verify_cmd.add_argument("--diff-file", type=Path, required=True, help="Unified diff file path.")
     verify_cmd.add_argument("--base-log", type=Path, required=True, help="Red-on-Base log file path.")
     verify_cmd.add_argument("--patch-log", type=Path, required=True, help="Green-on-Patch log file path.")
     verify_cmd.add_argument("--repo-dir", type=Path, default=None, help="Optional repo root directory.")
+    verify_cmd.add_argument("--base-ref", default=None, help="Optional git ref for base_sha resolution.")
     verify_cmd.add_argument("--pr-body-file", type=Path, default=None, help="Optional PR body markdown file.")
     verify_cmd.add_argument("--protect-workflows", action="store_true", help="Block .github/workflows edits.")
     verify_cmd.add_argument("--protect-lockfiles", action="store_true", help="Block lockfile edits.")
+    verify_cmd.add_argument("--base-exit", type=int, default=None, help="Optional Red-on-Base exit code.")
+    verify_cmd.add_argument("--patch-exit", type=int, default=None, help="Optional Green-on-Patch exit code.")
+    verify_cmd.add_argument("--receipt", type=Path, default=None, help="Output path for proof_receipt.json.")
     verify_cmd.add_argument("--allow-skipped", action="store_true", help="Allow skipped tests in green log.")
     verify_cmd.add_argument("--gate-bin", default=None, help="Path to krittika-gate executable.")
 

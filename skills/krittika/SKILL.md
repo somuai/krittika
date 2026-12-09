@@ -22,17 +22,19 @@ If exit code != `0` (`BLOCK` or `ESCALATE_MANUAL_REVIEW` due to missing `ready` 
 2. **Surgical patch:** Implement the minimal fix without touching unrelated files.
 3. **Verify green:** Re-run the regression test + relevant unit suite and capture the passing output (`GREEN`).
 
-## 3. Deterministic Gates (`check-diff` + `check-proof`)
-Before committing or pushing:
+## 3. Deterministic Gates (`audit-bundle` / `krittika verify`)
+Before committing, pushing, or posting `[done]`:
 ```bash
 git diff origin/main...HEAD > /tmp/pr.diff
-krittika-gate check-diff --diff-file /tmp/pr.diff --repo-dir .
-krittika-gate check-proof --base-log /tmp/red.log --patch-log /tmp/green.log
+krittika-gate audit-bundle --diff-file /tmp/pr.diff --repo-dir . --red-log /tmp/red.log --green-log /tmp/green.log
+# Or via the harness (writes deterministic .krittika/proof_receipt.json):
+krittika verify --diff-file /tmp/pr.diff --repo-dir . --base-log /tmp/red.log --patch-log /tmp/green.log
 ```
 Zero AI slop: no `time.sleep` / `setTimeout` race masks, no conversational comments, no `TODO`/`pass` stubs, no emojis in code or commits.
 
 ## 4. `/swarm` Delegation Pattern
 When fixing multiple PRs or scouting across repositories:
 - Assign one worker per independent repository/PR so workspaces never collide.
-- Include a dedicated `verifier` worker that audits every `git diff`, test run, and `krittika-gate` output before pushing.
+- Every `/swarm` worker MUST run `krittika-gate audit-bundle` (or `krittika verify`) and confirm exit code `0` before posting `[done]`.
+- Include a dedicated `verifier` worker that audits every `git diff`, test run, `proof_receipt.json`, and `krittika-gate` output before pushing.
 - Include a `monitor` worker (`swarm_monitor`) on long-running swarms.

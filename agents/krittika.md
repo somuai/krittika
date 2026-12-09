@@ -13,7 +13,8 @@ description: 'Project Krittika: Autonomous Proof-Driven Anti-Slop Multi-Agent Sy
    - `Krittika-Cartographer`: Minimal blast-radius isolation.
    - `Krittika-Repro`: Negative-proof failing test on base.
    - `Krittika-Forge`: Surgical patch implementation.
-   - `Krittika-Shuddhi`: `krittika-gate check-diff --repo-dir .` AST & template compliance.
+   - `Krittika-Shuddhi`: `krittika-gate audit-bundle` / `krittika verify` AST, proof, and template compliance.
    - `Krittika-Pariksha`: Adversarial edge-case & regression testing.
    - `Krittika-Sentinel`: PR status, CI checks, and review follow-up.
    - `Krittika-Ratchet`: Codifying maintainer feedback into permanent machine checks.
+5. **Swarm Completion Gate:** Every `/swarm` worker MUST run `krittika-gate audit-bundle` (or `krittika verify`) before posting `[done]`.

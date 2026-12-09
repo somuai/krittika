@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import stat
 import subprocess
@@ -12,7 +13,11 @@ from typing import List
 from krittika.cli import main
 
 
-def _write_fake_gate(tmp_path: Path, exit_code: int = 0) -> Path:
+def _write_fake_gate(
+    tmp_path: Path,
+    exit_code: int = 0,
+    reject_audit_bundle: bool = False,
+) -> Path:
     """Create a fake krittika-gate executable that records invocations and emits JSON."""
     log_file = tmp_path / "gate_calls.jsonl"
     script = tmp_path / "fake-krittika-gate"
@@ -27,6 +32,10 @@ with log_path.open("a", encoding="utf-8") as fh:
     fh.write(json.dumps(sys.argv[1:]) + "\\n")
 
 cmd = sys.argv[1] if len(sys.argv) > 1 else ""
+if {reject_audit_bundle!r} and cmd == "audit-bundle":
+    sys.stderr.write("krittika-gate: error: argument command: invalid choice: 'audit-bundle'\\n")
+    sys.exit(2)
+
 passed = {exit_code == 0!r}
 print(json.dumps({{"command": cmd, "passed": passed}}))
 sys.exit({exit_code})
@@ -74,9 +83,28 @@ def test_prove_with_base_and_patch_cmds_passes(tmp_path: Path, capsys) -> None:
     assert out["passed"] is True
     assert out["base_returncode"] == 1
     assert out["patch_returncode"] == 0
+    assert out["gate_mode"] == "audit-bundle"
+
+    receipt_path = tmp_path / ".krittika" / "proof_receipt.json"
+    assert receipt_path.exists()
+    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    assert receipt == {
+        "base_exit": 1,
+        "base_sha": None,
+        "diff_sha256": hashlib.sha256(b"").hexdigest(),
+        "gate_mode": "audit-bundle",
+        "head_sha": None,
+        "passed": True,
+        "patch_exit": 0,
+    }
 
     calls = _read_gate_calls(tmp_path)
-    assert calls == [["check-proof", "--red-log", str(base_log), "--green-log", str(patch_log)]]
+    assert len(calls) == 1
+    assert calls[0][0] == "audit-bundle"
+    assert "--red-log" in calls[0]
+    assert str(base_log) in calls[0]
+    assert "--green-log" in calls[0]
+    assert str(patch_log) in calls[0]
 
 
 def test_prove_fails_closed_when_base_cmd_passes(tmp_path: Path, capsys) -> None:
@@ -161,9 +189,90 @@ def test_prove_with_base_ref_and_test_cmd_uses_worktree(tmp_path: Path, capsys) 
     assert out["base_returncode"] != 0
     assert out["patch_returncode"] == 0
 
+    head_sha = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+    diff_bytes = subprocess.check_output(["git", "-C", str(repo), "diff", "HEAD"])
+    receipt_path = repo / ".krittika" / "proof_receipt.json"
+    first_bytes = receipt_path.read_bytes()
+    receipt = json.loads(first_bytes.decode("utf-8"))
+    assert receipt["base_sha"] == head_sha
+    assert receipt["head_sha"] == head_sha
+    assert receipt["diff_sha256"] == hashlib.sha256(diff_bytes).hexdigest()
+    assert receipt["base_exit"] == out["base_returncode"]
+    assert receipt["patch_exit"] == 0
 
-def test_verify_invokes_check_diff_and_check_proof(tmp_path: Path, capsys) -> None:
+    rc2 = main(
+        [
+            "prove",
+            "--base-ref",
+            "HEAD",
+            "--test-cmd",
+            f"{sys.executable} -c 'import app; assert app.VALUE == 1'",
+            "--repo-dir",
+            str(repo),
+            "--base-log",
+            str(tmp_path / "red.log"),
+            "--patch-log",
+            str(tmp_path / "green.log"),
+            "--gate-bin",
+            str(gate),
+        ]
+    )
+    assert rc2 == 0
+    capsys.readouterr()
+    assert receipt_path.read_bytes() == first_bytes
+
+
+def test_verify_invokes_audit_bundle_and_writes_receipt(tmp_path: Path, capsys) -> None:
     gate = _write_fake_gate(tmp_path, exit_code=0)
+    diff_file = tmp_path / "pr.diff"
+    base_log = tmp_path / "red.log"
+    patch_log = tmp_path / "green.log"
+    diff_file.write_text("diff --git a/a.py b/a.py\n", encoding="utf-8")
+    base_log.write_text("1 failed\n", encoding="utf-8")
+    patch_log.write_text("1 passed\n", encoding="utf-8")
+
+    rc = main(
+        [
+            "verify",
+            "--diff-file",
+            str(diff_file),
+            "--base-log",
+            str(base_log),
+            "--patch-log",
+            str(patch_log),
+            "--repo-dir",
+            str(tmp_path),
+            "--protect-workflows",
+            "--base-exit",
+            "1",
+            "--patch-exit",
+            "0",
+            "--gate-bin",
+            str(gate),
+        ]
+    )
+    assert rc == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["passed"] is True
+    assert out["gate_mode"] == "audit-bundle"
+
+    calls = _read_gate_calls(tmp_path)
+    assert len(calls) == 1
+    assert calls[0][0] == "audit-bundle"
+    assert "--protect-workflows" in calls[0]
+    assert "--red-log" in calls[0]
+    assert "--green-log" in calls[0]
+
+    receipt_path = tmp_path / ".krittika" / "proof_receipt.json"
+    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    assert receipt["diff_sha256"] == hashlib.sha256(diff_file.read_bytes()).hexdigest()
+    assert receipt["base_exit"] == 1
+    assert receipt["patch_exit"] == 0
+    assert receipt["passed"] is True
+
+
+def test_verify_falls_back_to_check_diff_and_check_proof_on_older_gate(tmp_path: Path, capsys) -> None:
+    gate = _write_fake_gate(tmp_path, exit_code=0, reject_audit_bundle=True)
     diff_file = tmp_path / "pr.diff"
     base_log = tmp_path / "red.log"
     patch_log = tmp_path / "green.log"
@@ -190,10 +299,14 @@ def test_verify_invokes_check_diff_and_check_proof(tmp_path: Path, capsys) -> No
     assert rc == 0
     out = json.loads(capsys.readouterr().out)
     assert out["passed"] is True
+    assert out["gate_mode"] == "check-diff+check-proof"
+
     calls = _read_gate_calls(tmp_path)
-    assert calls[0][0] == "check-diff"
-    assert "--protect-workflows" in calls[0]
-    assert calls[1] == ["check-proof", "--red-log", str(base_log), "--green-log", str(patch_log)]
+    assert len(calls) == 3
+    assert calls[0][0] == "audit-bundle"
+    assert calls[1][0] == "check-diff"
+    assert "--protect-workflows" in calls[1]
+    assert calls[2] == ["check-proof", "--red-log", str(base_log), "--green-log", str(patch_log)]
 
 
 def test_verify_fails_when_gate_returns_nonzero(tmp_path: Path, capsys) -> None:
@@ -221,6 +334,8 @@ def test_verify_fails_when_gate_returns_nonzero(tmp_path: Path, capsys) -> None:
     assert rc == 2
     out = json.loads(capsys.readouterr().out)
     assert out["passed"] is False
+    assert out["gate_mode"] == "audit-bundle"
+    assert len(_read_gate_calls(tmp_path)) == 1
 
 
 def test_missing_gate_binary_fails_closed(tmp_path: Path, monkeypatch, capsys) -> None:
