@@ -547,6 +547,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     scout_cmd.add_argument("--no-gate", action="store_true", help="Skip calling krittika-gate check-repo.")
     scout_cmd.add_argument("--gate-bin", default=None, help="Path to krittika-gate executable.")
+    scout_cmd.add_argument("--allow-gpu", action="store_true", help="Do not reject GPU/CUDA-only issues.")
+    scout_cmd.add_argument(
+        "--allow-os-specific", action="store_true", help="Do not reject Windows-only issues."
+    )
 
     return parser
 
@@ -587,6 +591,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             max_open_prs_per_author=args.max_open_prs_per_author,
             run_gate=not args.no_gate,
             gate_bin=gate_bin,
+            allow_gpu=args.allow_gpu,
+            allow_os_specific=args.allow_os_specific,
         )
         print(json.dumps(res, indent=2))
         return 0

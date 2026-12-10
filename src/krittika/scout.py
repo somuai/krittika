@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 import os
 import re
+import ssl
 import subprocess
+import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
@@ -21,6 +23,18 @@ PR_LINK_RE = re.compile(r"github\.com/[^/\s]+/[^/\s]+/pull/\d+|#\d+", re.IGNOREC
 CLAIM_RE = re.compile(
     r"\b(i(?:'m| am) working on|opened (?:a )?pr|submitted (?:a )?pr|assign me|take this)\b",
     re.IGNORECASE,
+)
+GPU_BLOCKED_RE = re.compile(
+    r"\b(?:cuda\s+out\s+of\s+memory|nccl|h100|a100|v100|rocm|triton\s+kernel|multi-?gpu|nvidia-smi|torch\.cuda)\b",
+    re.IGNORECASE,
+)
+OS_BLOCKED_RE = re.compile(
+    r"\b(?:windows[- ]only|only\s+(?:on|in)\s+windows|win32\s+only)\b",
+    re.IGNORECASE,
+)
+PATH_OR_MODULE_RE = re.compile(
+    r"(?:(?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+\.(?:py|ts|tsx|js|jsx|rs|go)\b|"
+    r"(?<!/)\b[a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*){2,}\b)"
 )
 
 
@@ -50,13 +64,56 @@ class ScoutCandidate:
         }
 
 
+def _resolve_github_token(explicit_token: Optional[str] = None) -> Optional[str]:
+    """Resolve GitHub token from explicit arg, env vars, or `gh auth git-credential`."""
+    if explicit_token:
+        return explicit_token
+    env_token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    if env_token:
+        return env_token
+    try:
+        proc = subprocess.run(
+            ["gh", "auth", "git-credential", "get"],
+            input="protocol=https\nhost=github.com\n\n",
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return None
+    if proc.returncode != 0:
+        return None
+    for line in proc.stdout.splitlines():
+        if line.startswith("password="):
+            tok = line.split("=", 1)[1].strip()
+            if tok:
+                return tok
+    return None
+
+
 def _github_get(url: str, token: Optional[str] = None) -> Any:
     headers = {"Accept": "application/vnd.github+json", "User-Agent": "krittika-scout"}
     if token:
         headers["Authorization"] = f"token {token}"
     req = urllib.request.Request(url, headers=headers)
-    with urllib.request.urlopen(req, timeout=20) as resp:
+    cafile = os.environ.get("SSL_CERT_FILE") or os.environ.get("REQUESTS_CA_BUNDLE")
+    ctx = ssl.create_default_context(cafile=cafile) if cafile else None
+    with urllib.request.urlopen(req, timeout=20, context=ctx) as resp:
         return json.loads(resp.read().decode("utf-8"))
+
+
+def _count_competing_prs(timeline: Any) -> int:
+    """Count open pull requests cross-referenced in an issue's timeline."""
+    if not isinstance(timeline, list):
+        return 0
+    count = 0
+    for ev in timeline:
+        if not isinstance(ev, dict) or ev.get("event") != "cross-referenced":
+            continue
+        source_issue = (ev.get("source") or {}).get("issue") or {}
+        if source_issue.get("pull_request") and source_issue.get("state") == "open":
+            count += 1
+    return count
 
 
 def score_issue(
@@ -68,6 +125,8 @@ def score_issue(
     max_open_prs_per_author: int = 2,
     competing_pr_count: int = 0,
     gate_result: Optional[dict[str, Any]] = None,
+    allow_gpu: bool = False,
+    allow_os_specific: bool = False,
     now: Optional[datetime] = None,
 ) -> ScoutCandidate:
     """Deterministically screen and score an issue for PR readiness."""
@@ -100,6 +159,12 @@ def score_issue(
         if CLAIM_RE.search(cbody) or "/pull/" in cbody:
             return ScoutCandidate(repo, num, title, url, 0, "REJECT", ["comment_claim_or_pr_link"])
 
+    env_text = f"{title}\n{body}"
+    if (not allow_gpu and GPU_BLOCKED_RE.search(env_text)) or (
+        not allow_os_specific and OS_BLOCKED_RE.search(env_text)
+    ):
+        return ScoutCandidate(repo, num, title, url, 0, "REJECT", ["requires_gpu_or_windows"])
+
     gate_decision = None
     gate_conf = None
     if gate_result is not None:
@@ -122,6 +187,9 @@ def score_issue(
     if REPRO_RE.search(body):
         score += 35
         reasons.append("repro_or_traceback")
+    if PATH_OR_MODULE_RE.search(body):
+        score += 15
+        reasons.append("concrete_file_or_module_path")
     if "question" in labels and not REPRO_RE.search(body):
         return ScoutCandidate(repo, num, title, url, 0, "REJECT", ["question_without_repro"])
 
@@ -191,9 +259,11 @@ def scout_repos(
     max_open_prs_per_author: int = 2,
     run_gate: bool = True,
     gate_bin: str = "krittika-gate",
+    allow_gpu: bool = False,
+    allow_os_specific: bool = False,
     token: Optional[str] = None,
 ) -> dict[str, Any]:
-    tok = token or os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    tok = _resolve_github_token(token)
     accepted: list[ScoutCandidate] = []
     rejected: list[ScoutCandidate] = []
 
@@ -218,6 +288,14 @@ def scout_repos(
                     f"https://api.github.com/repos/{repo}/issues/{num}/comments?per_page=10",
                     token=tok,
                 )
+            try:
+                timeline = _github_get(
+                    f"https://api.github.com/repos/{repo}/issues/{num}/timeline?per_page=30",
+                    token=tok,
+                )
+            except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
+                timeline = []
+            competing_pr_count = _count_competing_prs(timeline)
             gate_res = run_check_repo(gate_bin, repo, num) if run_gate else None
             cand = score_issue(
                 repo,
@@ -225,7 +303,10 @@ def scout_repos(
                 comments=comments,
                 open_prs_by_author=open_prs_count,
                 max_open_prs_per_author=max_open_prs_per_author,
+                competing_pr_count=competing_pr_count,
                 gate_result=gate_res,
+                allow_gpu=allow_gpu,
+                allow_os_specific=allow_os_specific,
             )
             if cand.decision == "ALLOW":
                 accepted.append(cand)
