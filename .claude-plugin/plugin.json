@@ -9,5 +9,11 @@
   },
   "repository": "https://github.com/somuai/krittika",
   "license": "MIT",
-  "skills": ["./skills/krittika"]
+  "skills": [
+    "./skills/krittika",
+    "./skills/krittika-how",
+    "./skills/krittika-why",
+    "./skills/krittika-architect",
+    "./skills/krittika-arena"
+  ]
 }

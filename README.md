@@ -28,6 +28,16 @@ Krittika separates orchestration (`somuai/krittika`), deterministic enforcement 
 | **Adversarial Security** | No built-in prompt-injection or MCP-poisoning benchmark | `0.0000 FAR` across `192`-case `jev-pr-sec-bench` (`check-mcp-manifest`, `audit-bundle`) |
 | **CI Integration** | Manual / ad-hoc | `somuai/krittika@v1` GitHub Marketplace Action (`action.yml`) |
 | **Multi-Harness Support** | Single-harness prose | Native `.claude-plugin/plugin.json`, `.cursor-plugin/plugin.json`, `AGENTS.md`, `SKILL.md` |
+| **Interactive Modes** | `/how`, `/why`, `/architect`, `/arena` (LLM prose) | `krittika-how` (AST `file:line`), `krittika-why` (`git blame`), `krittika-architect` (blast-radius budget), `krittika-arena` (`audit-bundle` scored `/swarm`) |
+
+## Interactive Constellation Modes
+
+Krittika pairs deterministic enforcement with four grounded exploration and design modes (installed to `~/.agents/skills/` and exposed in `.claude-plugin` / `.cursor-plugin`):
+
+- **`krittika-how`**: Traces exact `file:line -> file:line` execution paths via AST/symbol lookup instead of guessing runtime behavior.
+- **`krittika-why`**: Runs `git log -L` / `git blame` archaeology to surface invariants and historical regressions before editing.
+- **`krittika-architect`**: Compares two structural designs, assigns single state ownership, sets `--max-files` / `--max-added-lines`, and specifies the `Red-on-Base` test upfront.
+- **`krittika-arena`**: Spawns parallel `/swarm` candidate branches and selects the winner objectively via `krittika verify` / `krittika-gate audit-bundle` and smallest blast radius.
 
 ## Installation
 

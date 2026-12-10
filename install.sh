@@ -2,10 +2,12 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-SKILL_DST="${HOME}/.agents/skills/krittika"
-mkdir -p "${SKILL_DST}"
-cp "${ROOT}/skills/krittika/SKILL.md" "${SKILL_DST}/SKILL.md"
-echo "Installed krittika skill -> ${SKILL_DST}/SKILL.md"
+for skill_name in krittika krittika-how krittika-why krittika-architect krittika-arena; do
+  SKILL_DST="${HOME}/.agents/skills/${skill_name}"
+  mkdir -p "${SKILL_DST}"
+  cp "${ROOT}/skills/${skill_name}/SKILL.md" "${SKILL_DST}/SKILL.md"
+  echo "Installed ${skill_name} skill -> ${SKILL_DST}/SKILL.md"
+done
 
 if command -v uv >/dev/null 2>&1; then
   uv tool install --force "git+https://github.com/somuai/krittika-gate.git"
