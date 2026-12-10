@@ -493,6 +493,48 @@ def build_parser() -> argparse.ArgumentParser:
     verify_cmd.add_argument("--allow-skipped", action="store_true", help="Allow skipped tests in green log.")
     verify_cmd.add_argument("--gate-bin", default=None, help="Path to krittika-gate executable.")
 
+    trace_cmd = sub.add_parser(
+        "trace",
+        help="Trace Python AST call-graph and repository references for a symbol.",
+    )
+    trace_cmd.add_argument("file", type=Path, help="Target Python file path.")
+    trace_cmd.add_argument("symbol", help="Symbol name (e.g. func or Class.method) to trace.")
+    trace_cmd.add_argument("--repo-dir", type=Path, default=Path("."), help="Repository root directory.")
+
+    history_cmd = sub.add_parser(
+        "history",
+        help="Extract deterministic git commit and PR history for a file or symbol.",
+    )
+    history_cmd.add_argument("file", type=Path, help="Target file path.")
+    history_cmd.add_argument("--symbol", default=None, help="Optional symbol filter via git log -S.")
+    history_cmd.add_argument("--limit", type=int, default=10, help="Maximum number of commits to return.")
+    history_cmd.add_argument(
+        "--repo-dir", type=Path, default=None, help="Optional repository root directory."
+    )
+
+    arena_cmd = sub.add_parser(
+        "arena",
+        help="Evaluate candidate branches via prove + audit-bundle and select deterministic winner.",
+    )
+    arena_cmd.add_argument("--base-ref", required=True, help="Base git ref for Red-on-Base verification.")
+    arena_cmd.add_argument("--test-cmd", required=True, help="Test command to run on base-ref and branches.")
+    arena_cmd.add_argument("--branches", nargs="+", required=True, help="Candidate branch/ref names.")
+    arena_cmd.add_argument("--repo-dir", type=Path, default=Path("."), help="Repository root directory.")
+    arena_cmd.add_argument("--pr-body-file", type=Path, default=None, help="Optional PR body markdown file.")
+    arena_cmd.add_argument("--protect-workflows", action="store_true", help="Block .github/workflows edits.")
+    arena_cmd.add_argument("--protect-lockfiles", action="store_true", help="Block lockfile edits.")
+    arena_cmd.add_argument("--allow-skipped", action="store_true", help="Allow skipped tests in green log.")
+    arena_cmd.add_argument("--gate-bin", default=None, help="Path to krittika-gate executable.")
+
+    pr_body_cmd = sub.add_parser(
+        "pr-body",
+        help="Generate a compliant PR markdown body with Red-on-Base -> Green-on-Patch and proof_sha256.",
+    )
+    pr_body_cmd.add_argument("--diff-file", type=Path, required=True, help="Unified diff file path.")
+    pr_body_cmd.add_argument("--receipt", type=Path, default=None, help="Optional proof_receipt.json path.")
+    pr_body_cmd.add_argument("--repo-dir", type=Path, default=Path("."), help="Repository root directory.")
+    pr_body_cmd.add_argument("--output", type=Path, default=None, help="Optional output markdown file path.")
+
     return parser
 
 
@@ -505,6 +547,22 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return _run_prove(args)
     if args.command == "verify":
         return _run_verify(args)
+    if args.command == "trace":
+        from krittika.trace import run_trace
+
+        return run_trace(args)
+    if args.command == "history":
+        from krittika.history import run_history
+
+        return run_history(args)
+    if args.command == "arena":
+        from krittika.arena import run_arena
+
+        return run_arena(args)
+    if args.command == "pr-body":
+        from krittika.pr_body import run_pr_body
+
+        return run_pr_body(args)
     return 1
 
 
