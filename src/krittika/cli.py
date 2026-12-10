@@ -537,15 +537,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     scout_cmd = sub.add_parser(
         "scout",
-        help="Scout unassigned, 0-competition OSS issues ranked by repro signal and check-repo readiness.",
+        help="Discover, filter, and rank unassigned 0-competition OSS issues via krittika-gate check-repo.",
     )
-    scout_cmd.add_argument("--repos", required=True, help="Comma-separated owner/name repositories.")
-    scout_cmd.add_argument("--author", default=None, help="GitHub username to check open-PR repo caps.")
-    scout_cmd.add_argument("--limit", type=int, default=10, help="Max ranked eligible issues to return.")
-    scout_cmd.add_argument("--per-repo", type=int, default=10, help="Issues to inspect per repository.")
+    scout_cmd.add_argument("--repos", nargs="+", required=True, help="Target repos in owner/name format.")
+    scout_cmd.add_argument("--author", default=None, help="GitHub username to enforce per-repo open-PR cap.")
+    scout_cmd.add_argument("--limit", type=int, default=10, help="Max open issues to scan per repo.")
     scout_cmd.add_argument(
-        "--max-author-open-prs", type=int, default=2, help="Skip repo at or above this open-PR cap."
+        "--max-open-prs-per-author", type=int, default=2, help="Skip repo if author has >= N open PRs."
     )
+    scout_cmd.add_argument("--no-gate", action="store_true", help="Skip calling krittika-gate check-repo.")
     scout_cmd.add_argument("--gate-bin", default=None, help="Path to krittika-gate executable.")
 
     return parser
@@ -581,11 +581,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
         gate_bin = _resolve_gate_bin(args.gate_bin) or "krittika-gate"
         res = scout_repos(
-            [r.strip() for r in args.repos.split(",") if r.strip()],
+            args.repos,
             author=args.author,
-            limit=args.limit,
-            per_repo=args.per_repo,
-            max_author_open_prs=args.max_author_open_prs,
+            limit_per_repo=args.limit,
+            max_open_prs_per_author=args.max_open_prs_per_author,
+            run_gate=not args.no_gate,
             gate_bin=gate_bin,
         )
         print(json.dumps(res, indent=2))

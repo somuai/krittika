@@ -6,19 +6,17 @@ description: >-
   before cloning.
 ---
 
-# `/krittika-scout` — Competition-Aware OSS Issue Scout
+# `/krittika-scout` — Competition-Aware Issue Scout
 
-Run the deterministic scout instead of raw GitHub searches:
+Never waste time cloning repos or writing fixes for dead-end issues:
 
-```bash
-krittika scout \
-  --repos open-telemetry/opentelemetry-python-genai,agno-agi/agno,PrefectHQ/prefect,topoteretes/cognee \
-  --author somuai \
-  --limit 10
-```
-
-It automatically rejects:
-- Repos where `--author` already hits `--max-author-open-prs` (e.g., 2-open-PR repo limits).
-- Issues with assignees or competing open PRs referencing `#<issue>`.
-- Repos/issues blocked by `krittika-gate check-repo` (`require-issue-link`, vouch bots, missing `ready` labels).
-And ranks remaining candidates by repro/traceback/file-path signal, freshness, and low comment noise.
+1. **Run `krittika scout`:**
+   ```bash
+   krittika scout --repos owner/repo1 owner/repo2 --author <github_user> --limit 10
+   ```
+2. **Hard Disqualifiers Enforced Automatically:**
+   - Author already at `--max-open-prs-per-author` (default `2`).
+   - Issue already assigned or has competing PR links / claim comments.
+   - Pure question without reproducible traceback/code snippet.
+   - `krittika-gate check-repo` returns `BLOCK` or `ESCALATE_MANUAL_REVIEW`.
+3. **Rank & Hand Off:** Pick top-scored `ALLOW` issues (`score >= 45`) and hand off to `krittika-architect` + `krittika prove`.

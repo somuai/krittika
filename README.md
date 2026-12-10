@@ -87,9 +87,10 @@ krittika verify \
   --protect-workflows
 ```
 
-### 3. Explore, Compete & Format PRs (`trace`, `history`, `arena`, `pr-body`)
+### 3. Scout, Explore, Compete & Format PRs (`scout`, `trace`, `history`, `arena`, `pr-body`)
 
 ```bash
+krittika scout --repos agno-agi/agno PrefectHQ/prefect --author somuai --limit 10
 krittika trace src/pkg/module.py TargetFunc --repo-dir .
 krittika history src/pkg/module.py --symbol TargetFunc --limit 10
 krittika arena --base-ref origin/main --test-cmd "pytest tests/test_fix.py" --branches cand-a cand-b
