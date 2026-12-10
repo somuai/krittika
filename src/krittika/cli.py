@@ -535,6 +535,19 @@ def build_parser() -> argparse.ArgumentParser:
     pr_body_cmd.add_argument("--repo-dir", type=Path, default=Path("."), help="Repository root directory.")
     pr_body_cmd.add_argument("--output", type=Path, default=None, help="Optional output markdown file path.")
 
+    scout_cmd = sub.add_parser(
+        "scout",
+        help="Scout unassigned, 0-competition OSS issues ranked by repro signal and check-repo readiness.",
+    )
+    scout_cmd.add_argument("--repos", required=True, help="Comma-separated owner/name repositories.")
+    scout_cmd.add_argument("--author", default=None, help="GitHub username to check open-PR repo caps.")
+    scout_cmd.add_argument("--limit", type=int, default=10, help="Max ranked eligible issues to return.")
+    scout_cmd.add_argument("--per-repo", type=int, default=10, help="Issues to inspect per repository.")
+    scout_cmd.add_argument(
+        "--max-author-open-prs", type=int, default=2, help="Skip repo at or above this open-PR cap."
+    )
+    scout_cmd.add_argument("--gate-bin", default=None, help="Path to krittika-gate executable.")
+
     return parser
 
 
@@ -563,6 +576,20 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         from krittika.pr_body import run_pr_body
 
         return run_pr_body(args)
+    if args.command == "scout":
+        from krittika.scout import scout_repos
+
+        gate_bin = _resolve_gate_bin(args.gate_bin) or "krittika-gate"
+        res = scout_repos(
+            [r.strip() for r in args.repos.split(",") if r.strip()],
+            author=args.author,
+            limit=args.limit,
+            per_repo=args.per_repo,
+            max_author_open_prs=args.max_author_open_prs,
+            gate_bin=gate_bin,
+        )
+        print(json.dumps(res, indent=2))
+        return 0
     return 1
 
 
