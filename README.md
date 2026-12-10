@@ -20,6 +20,8 @@ Krittika separates orchestration (`somuai/krittika`), deterministic enforcement 
 
 ## Krittika vs. pstack (Prose Playbooks vs. Deterministic Gates)
 
+![Krittika vs. pstack](docs/assets/krittika-vs-pstack.png)
+
 | Dimension | Prose Playbooks (`pstack`-style) | Krittika (`somuai/krittika`) |
 | :--- | :--- | :--- |
 | **Enforcement Model** | Advisory markdown instructions; agents can skip or rationalize around steps | Fail-closed deterministic CLI (`krittika`, `krittika-gate`) + AST/diff gates |
@@ -83,6 +85,15 @@ krittika verify \
   --patch-log .krittika/green.log \
   --repo-dir . \
   --protect-workflows
+```
+
+### 3. Explore, Compete & Format PRs (`trace`, `history`, `arena`, `pr-body`)
+
+```bash
+krittika trace src/pkg/module.py TargetFunc --repo-dir .
+krittika history src/pkg/module.py --symbol TargetFunc --limit 10
+krittika arena --base-ref origin/main --test-cmd "pytest tests/test_fix.py" --branches cand-a cand-b
+krittika pr-body --diff-file /tmp/pr.diff --receipt .krittika/proof_receipt.json --repo-dir .
 ```
 
 ## Reusable GitHub Action
