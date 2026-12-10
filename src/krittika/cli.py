@@ -551,6 +551,18 @@ def build_parser() -> argparse.ArgumentParser:
     scout_cmd.add_argument(
         "--allow-os-specific", action="store_true", help="Do not reject Windows-only issues."
     )
+    scout_cmd.add_argument(
+        "--ledger-db",
+        type=Path,
+        default=Path(".krittika/ledger.db"),
+        help="Path to SQLite consistency ledger (default: .krittika/ledger.db).",
+    )
+    scout_cmd.add_argument(
+        "--min-rate-limit",
+        type=int,
+        default=100,
+        help="Fail closed when GitHub X-RateLimit-Remaining drops below N (default: 100).",
+    )
 
     return parser
 
@@ -581,19 +593,26 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
         return run_pr_body(args)
     if args.command == "scout":
+        from krittika.ledger import RateLimitExceededError
         from krittika.scout import scout_repos
 
         gate_bin = _resolve_gate_bin(args.gate_bin) or "krittika-gate"
-        res = scout_repos(
-            args.repos,
-            author=args.author,
-            limit_per_repo=args.limit,
-            max_open_prs_per_author=args.max_open_prs_per_author,
-            run_gate=not args.no_gate,
-            gate_bin=gate_bin,
-            allow_gpu=args.allow_gpu,
-            allow_os_specific=args.allow_os_specific,
-        )
+        try:
+            res = scout_repos(
+                args.repos,
+                author=args.author,
+                limit_per_repo=args.limit,
+                max_open_prs_per_author=args.max_open_prs_per_author,
+                run_gate=not args.no_gate,
+                gate_bin=gate_bin,
+                allow_gpu=args.allow_gpu,
+                allow_os_specific=args.allow_os_specific,
+                ledger_db=args.ledger_db,
+                min_rate_limit=args.min_rate_limit,
+            )
+        except RateLimitExceededError as exc:
+            print(json.dumps({"error": "rate_limit_exceeded", "detail": str(exc)}), file=sys.stderr)
+            return 1
         print(json.dumps(res, indent=2))
         return 0
     return 1

@@ -7,12 +7,16 @@ import os
 import re
 import ssl
 import subprocess
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Optional, Sequence
+from pathlib import Path
+from typing import Any, Optional, Sequence, Union
+
+from krittika.ledger import DEFAULT_MIN_RATE_LIMIT, KrittikaLedger, RateLimitExceededError
 
 REPRO_RE = re.compile(
     r"(Traceback \(most recent call last\)|AssertionError|TypeError|"
@@ -91,6 +95,21 @@ def _resolve_github_token(explicit_token: Optional[str] = None) -> Optional[str]
     return None
 
 
+_LAST_RESPONSE_META = threading.local()
+
+
+def _extract_header_int(headers: Any, name: str) -> Optional[int]:
+    if headers is None:
+        return None
+    val = headers.get(name) if hasattr(headers, "get") else None
+    if isinstance(val, (str, int)):
+        try:
+            return int(val)
+        except ValueError:
+            return None
+    return None
+
+
 def _github_get(url: str, token: Optional[str] = None) -> Any:
     headers = {"Accept": "application/vnd.github+json", "User-Agent": "krittika-scout"}
     if token:
@@ -99,7 +118,43 @@ def _github_get(url: str, token: Optional[str] = None) -> Any:
     cafile = os.environ.get("SSL_CERT_FILE") or os.environ.get("REQUESTS_CA_BUNDLE")
     ctx = ssl.create_default_context(cafile=cafile) if cafile else None
     with urllib.request.urlopen(req, timeout=20, context=ctx) as resp:
+        resp_headers = getattr(resp, "headers", None)
+        etag_raw = resp_headers.get("ETag") if hasattr(resp_headers, "get") else None
+        _LAST_RESPONSE_META.meta = {
+            "remaining": _extract_header_int(resp_headers, "X-RateLimit-Remaining"),
+            "reset_at": _extract_header_int(resp_headers, "X-RateLimit-Reset"),
+            "etag": etag_raw if isinstance(etag_raw, str) else None,
+        }
         return json.loads(resp.read().decode("utf-8"))
+
+
+def _fetch_github_json(
+    url: str,
+    *,
+    token: Optional[str] = None,
+    ledger: Optional[KrittikaLedger] = None,
+    min_rate_limit: int = DEFAULT_MIN_RATE_LIMIT,
+) -> Any:
+    if ledger is not None:
+        if not ledger.check_rate_limit(min_rate_limit):
+            raise RateLimitExceededError(
+                f"GitHub API rate limit below threshold ({min_rate_limit}); failing closed."
+            )
+        cached = ledger.get_cached(url)
+        if cached is not None:
+            return cached["payload"]
+
+    _LAST_RESPONSE_META.meta = {}
+    data = _github_get(url, token=token)
+    if ledger is not None:
+        meta = getattr(_LAST_RESPONSE_META, "meta", {}) or {}
+        if meta.get("remaining") is not None:
+            ledger.record_rate_limit(
+                int(meta["remaining"]),
+                reset_at=float(meta["reset_at"]) if meta.get("reset_at") is not None else None,
+            )
+        ledger.set_cached(url, data, etag=meta.get("etag"))
+    return data
 
 
 def _count_competing_prs(timeline: Any) -> int:
@@ -262,60 +317,99 @@ def scout_repos(
     allow_gpu: bool = False,
     allow_os_specific: bool = False,
     token: Optional[str] = None,
+    ledger_db: Optional[Union[str, Path]] = None,
+    min_rate_limit: int = DEFAULT_MIN_RATE_LIMIT,
+    ledger: Optional[KrittikaLedger] = None,
 ) -> dict[str, Any]:
     tok = _resolve_github_token(token)
     accepted: list[ScoutCandidate] = []
     rejected: list[ScoutCandidate] = []
+    skipped_repos: list[dict[str, str]] = []
+    owns_ledger = ledger is None and ledger_db is not None
+    active_ledger = ledger if ledger is not None else (KrittikaLedger(ledger_db) if ledger_db else None)
 
-    for repo in repos:
-        open_prs_count = 0
-        if author:
-            q = urllib.parse.quote(f"repo:{repo} is:pr is:open author:{author}")
-            res = _github_get(f"https://api.github.com/search/issues?q={q}", token=tok)
-            open_prs_count = int(res.get("total_count", 0))
-
-        issues = _github_get(
-            f"https://api.github.com/repos/{repo}/issues?state=open&sort=updated&direction=desc&per_page={limit_per_repo}",
-            token=tok,
-        )
-        for iss in issues:
-            if iss.get("pull_request"):
+    try:
+        for repo in repos:
+            if active_ledger is not None and active_ledger.is_repo_open(repo):
+                skipped_repos.append({"repo": repo, "reason": "circuit_breaker_open"})
                 continue
-            num = int(iss["number"])
-            comments: list[dict[str, Any]] = []
-            if int(iss.get("comments", 0)) > 0:
-                comments = _github_get(
-                    f"https://api.github.com/repos/{repo}/issues/{num}/comments?per_page=10",
+
+            open_prs_count = 0
+            if author:
+                q = urllib.parse.quote(f"repo:{repo} is:pr is:open author:{author}")
+                res = _fetch_github_json(
+                    f"https://api.github.com/search/issues?q={q}",
                     token=tok,
+                    ledger=active_ledger,
+                    min_rate_limit=min_rate_limit,
                 )
-            try:
-                timeline = _github_get(
-                    f"https://api.github.com/repos/{repo}/issues/{num}/timeline?per_page=30",
-                    token=tok,
-                )
-            except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
-                timeline = []
-            competing_pr_count = _count_competing_prs(timeline)
-            gate_res = run_check_repo(gate_bin, repo, num) if run_gate else None
-            cand = score_issue(
-                repo,
-                iss,
-                comments=comments,
-                open_prs_by_author=open_prs_count,
-                max_open_prs_per_author=max_open_prs_per_author,
-                competing_pr_count=competing_pr_count,
-                gate_result=gate_res,
-                allow_gpu=allow_gpu,
-                allow_os_specific=allow_os_specific,
+                open_prs_count = int(res.get("total_count", 0))
+
+            issues = _fetch_github_json(
+                f"https://api.github.com/repos/{repo}/issues?state=open&sort=updated&direction=desc&per_page={limit_per_repo}",
+                token=tok,
+                ledger=active_ledger,
+                min_rate_limit=min_rate_limit,
             )
-            if cand.decision == "ALLOW":
-                accepted.append(cand)
-            else:
-                rejected.append(cand)
+            for iss in issues:
+                if iss.get("pull_request"):
+                    continue
+                num = int(iss["number"])
+                if active_ledger is not None and active_ledger.is_issue_claimed(repo, num):
+                    rejected.append(
+                        ScoutCandidate(
+                            repo=repo,
+                            number=num,
+                            title=str(iss.get("title", "")),
+                            url=str(iss.get("html_url", f"https://github.com/{repo}/issues/{num}")),
+                            score=0,
+                            decision="REJECT",
+                            reasons=["already_claimed_in_ledger"],
+                        )
+                    )
+                    continue
+                comments: list[dict[str, Any]] = []
+                if int(iss.get("comments", 0)) > 0:
+                    comments = _fetch_github_json(
+                        f"https://api.github.com/repos/{repo}/issues/{num}/comments?per_page=10",
+                        token=tok,
+                        ledger=active_ledger,
+                        min_rate_limit=min_rate_limit,
+                    )
+                try:
+                    timeline = _fetch_github_json(
+                        f"https://api.github.com/repos/{repo}/issues/{num}/timeline?per_page=30",
+                        token=tok,
+                        ledger=active_ledger,
+                        min_rate_limit=min_rate_limit,
+                    )
+                except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
+                    timeline = []
+                competing_pr_count = _count_competing_prs(timeline)
+                gate_res = run_check_repo(gate_bin, repo, num) if run_gate else None
+                cand = score_issue(
+                    repo,
+                    iss,
+                    comments=comments,
+                    open_prs_by_author=open_prs_count,
+                    max_open_prs_per_author=max_open_prs_per_author,
+                    competing_pr_count=competing_pr_count,
+                    gate_result=gate_res,
+                    allow_gpu=allow_gpu,
+                    allow_os_specific=allow_os_specific,
+                )
+                if cand.decision == "ALLOW":
+                    accepted.append(cand)
+                else:
+                    rejected.append(cand)
+    finally:
+        if owns_ledger and active_ledger is not None:
+            active_ledger.close()
 
     accepted.sort(key=lambda c: (-c.score, c.repo, c.number))
     return {
         "accepted": [c.to_dict() for c in accepted],
         "rejected_count": len(rejected),
         "rejected": [c.to_dict() for c in rejected[:15]],
+        "skipped_repos": skipped_repos,
     }
