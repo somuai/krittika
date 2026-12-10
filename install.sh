@@ -8,9 +8,17 @@ cp "${ROOT}/skills/krittika/SKILL.md" "${SKILL_DST}/SKILL.md"
 echo "Installed krittika skill -> ${SKILL_DST}/SKILL.md"
 
 if command -v uv >/dev/null 2>&1; then
-  uv tool install --force "git+https://github.com/somuai/krittika-gate.git" || true
+  uv tool install --force "git+https://github.com/somuai/krittika-gate.git"
+  uv tool install --force "${ROOT}"
 elif command -v pip >/dev/null 2>&1; then
-  pip install --upgrade "git+https://github.com/somuai/krittika-gate.git" || true
+  pip install --upgrade "git+https://github.com/somuai/krittika-gate.git"
+  pip install --upgrade "${ROOT}"
+elif command -v python3 >/dev/null 2>&1; then
+  python3 -m pip install --upgrade "git+https://github.com/somuai/krittika-gate.git"
+  python3 -m pip install --upgrade "${ROOT}"
+else
+  echo "Error: neither 'uv' nor 'pip' was found in PATH." >&2
+  exit 1
 fi
 
-echo "Done! Run 'krittika-gate --help' to verify CLI installation."
+echo "Done! Run 'krittika --help' and 'krittika-gate --help' to verify CLI installation."

@@ -18,16 +18,26 @@ Krittika separates orchestration (`somuai/krittika`), deterministic enforcement 
 | [`somuai/krittika-gate`](https://github.com/somuai/krittika-gate) | Deterministic enforcement CLI (`check-repo`, `check-diff`, `check-proof`, `check-mcp-manifest`) |
 | [`somuai/jev-pr-sec-bench`](https://github.com/somuai/jev-pr-sec-bench) | 192-case adversarial prompt-injection, MCP poisoning, and calibration benchmark |
 
+## Krittika vs. pstack (Prose Playbooks vs. Deterministic Gates)
+
+| Dimension | Prose Playbooks (`pstack`-style) | Krittika (`somuai/krittika`) |
+| :--- | :--- | :--- |
+| **Enforcement Model** | Advisory markdown instructions; agents can skip or rationalize around steps | Fail-closed deterministic CLI (`krittika`, `krittika-gate`) + AST/diff gates |
+| **Proof of Fix** | Self-reported test output | `krittika prove` (`Red-on-Base -> Green-on-Patch` in isolated `git worktree` + `.krittika/proof_receipt.json`) |
+| **AST & Slop Detection** | Naive regex or prompt reminders (`0.4615` FPR on `45`-case ablation) | AST + context-aware deterministic gate (`1.00 F1 / 0.00 FPR` on `45`-case ablation) |
+| **Adversarial Security** | No built-in prompt-injection or MCP-poisoning benchmark | `0.0000 FAR` across `192`-case `jev-pr-sec-bench` (`check-mcp-manifest`, `audit-bundle`) |
+| **CI Integration** | Manual / ad-hoc | `somuai/krittika@v1` GitHub Marketplace Action (`action.yml`) |
+| **Multi-Harness Support** | Single-harness prose | Native `.claude-plugin/plugin.json`, `.cursor-plugin/plugin.json`, `AGENTS.md`, `SKILL.md` |
+
 ## Installation
 
 ```bash
 git clone https://github.com/somuai/krittika.git
 cd krittika
-pip install -e .
 ./install.sh
 ```
 
-`install.sh` installs the portable `krittika` skill into `~/.agents/skills/krittika/` and installs `krittika-gate` via `uv` or `pip`.
+`install.sh` installs the portable `krittika` skill into `~/.agents/skills/krittika/SKILL.md`, plus both the `krittika` and `krittika-gate` CLIs via `uv` or `pip`. Native plugin manifests are included for Claude Code (`.claude-plugin/plugin.json`), Cursor (`.cursor-plugin/plugin.json`), Codex, and Antigravity (`AGENTS.md`).
 
 ## CLI Usage
 

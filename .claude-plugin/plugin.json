@@ -1,0 +1,13 @@
+{
+  "name": "krittika",
+  "version": "0.1.0",
+  "description": "Proof-driven, anti-slop multi-agent harness for open-source PRs.",
+  "author": {
+    "name": "Soumyajit Ghosh",
+    "email": "somu@users.noreply.github.com",
+    "url": "https://github.com/somuai"
+  },
+  "repository": "https://github.com/somuai/krittika",
+  "license": "MIT",
+  "skills": ["./skills/krittika"]
+}
