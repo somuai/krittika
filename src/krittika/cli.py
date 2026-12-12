@@ -588,6 +588,17 @@ def build_parser() -> argparse.ArgumentParser:
     hooks_cmd.add_argument("--base-ref", default="origin/main", help="Base ref for pre-push diff audit.")
     hooks_cmd.add_argument("--gate-bin", default=None, help="Path to krittika-gate executable.")
 
+    blast_cmd = sub.add_parser(
+        "blast-radius",
+        help="Compute AST caller fanout and diff blast-radius budget (fails closed on breach).",
+    )
+    blast_cmd.add_argument("--repo-dir", type=Path, default=Path("."), help="Repository root directory.")
+    blast_cmd.add_argument("--symbol", default=None, help="Target symbol name to measure caller fanout.")
+    blast_cmd.add_argument("--diff-file", type=Path, default=None, help="Unified diff file to measure.")
+    blast_cmd.add_argument("--max-callers", type=int, default=None, help="Max allowed caller references.")
+    blast_cmd.add_argument("--max-files", type=int, default=None, help="Max allowed changed files.")
+    blast_cmd.add_argument("--max-added-lines", type=int, default=None, help="Max allowed added lines.")
+
     return parser
 
 
@@ -672,6 +683,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         hook_path.chmod(0o755)
         print(json.dumps({"installed": str(hook_path), "gate_bin": gate_bin, "base_ref": args.base_ref}))
         return 0
+    if args.command == "blast-radius":
+        from krittika.blast_radius import run_blast_radius
+
+        return run_blast_radius(args)
     return 1
 
 

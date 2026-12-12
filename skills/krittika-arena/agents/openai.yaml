@@ -1,0 +1,6 @@
+interface:
+  display_name: "krittika-arena"
+  short_description: "Proof-driven krittika-arena playbook backed by krittika and krittika-gate."
+  default_prompt: "Use $krittika-arena and enforce krittika-gate deterministic verification."
+policy:
+  allow_implicit_invocation: false

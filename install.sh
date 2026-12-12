@@ -2,10 +2,11 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-for skill_name in krittika krittika-how krittika-why krittika-architect krittika-arena krittika-scout; do
+for skill_dir in "${ROOT}"/skills/*/; do
+  skill_name="$(basename "${skill_dir}")"
   SKILL_DST="${HOME}/.agents/skills/${skill_name}"
   mkdir -p "${SKILL_DST}"
-  cp "${ROOT}/skills/${skill_name}/SKILL.md" "${SKILL_DST}/SKILL.md"
+  cp -R "${skill_dir}." "${SKILL_DST}/"
   echo "Installed ${skill_name} skill -> ${SKILL_DST}/SKILL.md"
 done
 
