@@ -10,6 +10,12 @@ description: >-
 
 Follow these mandatory gates for every open-source issue, bugfix, or PR review update:
 
+## 0. First-Run System Check (`krittika doctor`)
+Ensure both `krittika` and `krittika-gate` are installed and healthy:
+```bash
+krittika doctor || uv tool install --force git+https://github.com/somuai/krittika.git
+```
+
 ## 1. Pre-Flight Screening (`check-repo`)
 Before cloning or editing a repository, run:
 ```bash

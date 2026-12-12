@@ -24,6 +24,9 @@ def _resolve_gate_bin(explicit: Optional[str] = None) -> Optional[str]:
     env_bin = os.environ.get("KRITTIKA_GATE_BIN")
     if env_bin:
         return env_bin
+    sibling = Path(sys.executable).resolve().parent / "krittika-gate"
+    if sibling.is_file() and os.access(sibling, os.X_OK):
+        return str(sibling)
     return shutil.which("krittika-gate")
 
 
@@ -599,7 +602,63 @@ def build_parser() -> argparse.ArgumentParser:
     blast_cmd.add_argument("--max-files", type=int, default=None, help="Max allowed changed files.")
     blast_cmd.add_argument("--max-added-lines", type=int, default=None, help="Max allowed added lines.")
 
+    doctor_cmd = sub.add_parser(
+        "doctor",
+        help="Verify both krittika and krittika-gate, git, skills, and SQLite ledger health.",
+    )
+    doctor_cmd.add_argument("--gate-bin", default=None, help="Optional path to krittika-gate executable.")
+    doctor_cmd.add_argument(
+        "--ledger-db",
+        type=Path,
+        default=Path(".krittika/ledger.db"),
+        help="Path to SQLite consistency ledger (default: .krittika/ledger.db).",
+    )
+
     return parser
+
+
+def _run_doctor(args: argparse.Namespace) -> int:
+    """Verify krittika, krittika-gate, git, installed skills, and SQLite ledger health."""
+    gate_bin = _resolve_gate_bin(args.gate_bin)
+    gate_ok = False
+    if gate_bin:
+        proc = subprocess.run([gate_bin, "--help"], capture_output=True, text=True, check=False)
+        gate_ok = proc.returncode == 0
+
+    git_bin = shutil.which("git")
+    skills_root = Path.home() / ".agents" / "skills"
+    installed_skills = (
+        sorted(p.name for p in skills_root.glob("krittika*") if (p / "SKILL.md").is_file())
+        if skills_root.is_dir()
+        else []
+    )
+
+    ledger_ok = False
+    try:
+        from krittika.ledger import KrittikaLedger
+
+        with KrittikaLedger(args.ledger_db) as ledger:
+            ledger.get_metrics()
+        ledger_ok = True
+    except Exception:
+        ledger_ok = False
+
+    healthy = bool(gate_ok and git_bin and ledger_ok)
+    payload = {
+        "healthy": healthy,
+        "krittika_bin": sys.executable,
+        "krittika_gate_bin": gate_bin,
+        "krittika_gate_ok": gate_ok,
+        "git_ok": bool(git_bin),
+        "ledger_ok": ledger_ok,
+        "installed_skills_count": len(installed_skills),
+        "installed_skills": installed_skills,
+        "remediation": (
+            None if healthy else "Run: uv tool install --force git+https://github.com/somuai/krittika.git"
+        ),
+    }
+    print(json.dumps(payload, indent=2))
+    return 0 if healthy else 2
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
@@ -687,6 +746,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         from krittika.blast_radius import run_blast_radius
 
         return run_blast_radius(args)
+    if args.command == "doctor":
+        return _run_doctor(args)
     return 1
 
 

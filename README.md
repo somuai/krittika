@@ -49,6 +49,10 @@ npx skills add somuai/krittika
 
 # Or install directly as an Antigravity plugin
 agy plugin install https://github.com/somuai/krittika
+
+# Install both krittika + krittika-gate CLIs in one command
+uv tool install --force git+https://github.com/somuai/krittika.git
+krittika doctor
 ```
 
 ### 2. Local CLI & Skills (`./install.sh`)
@@ -66,6 +70,7 @@ cd krittika
 Verify installation and install the local pre-push gate:
 
 ```bash
+krittika doctor
 krittika --help
 krittika-gate --help
 krittika install-hooks --repo-dir .
@@ -167,6 +172,7 @@ When running parallel `/swarm` fleets at high daily volume, [`KrittikaLedger`](s
 | `krittika pr-body` | Generate a compliant PR markdown body with `Red-on-Base -> Green-on-Patch` and `proof_sha256` | `krittika pr-body --diff-file /tmp/pr.diff --receipt .krittika/proof_receipt.json --repo-dir .` |
 | `krittika metrics` | Print 24h/30d throughput, merge rate, active claims, and circuit-breaker health | `krittika metrics --reap-expired` |
 | `krittika install-hooks` | Install deterministic `.git/hooks/pre-push` gate running `krittika-gate check-diff` | `krittika install-hooks --repo-dir .` |
+| `krittika doctor` | Verify both `krittika` and `krittika-gate`, `git`, installed skills, and SQLite ledger health | `krittika doctor` |
 
 ### `krittika-gate` (Deterministic Gate CLI)
 

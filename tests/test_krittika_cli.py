@@ -363,3 +363,23 @@ def test_missing_gate_binary_fails_closed(tmp_path: Path, monkeypatch, capsys) -
     out = json.loads(capsys.readouterr().out)
     assert out["passed"] is False
     assert "krittika-gate" in out["error"]
+
+
+def test_doctor_reports_healthy_and_missing_gate(tmp_path: Path, monkeypatch, capsys) -> None:
+    gate = _write_fake_gate(tmp_path, exit_code=0)
+    db_path = tmp_path / "ledger.db"
+    rc_ok = main(["doctor", "--gate-bin", str(gate), "--ledger-db", str(db_path)])
+    assert rc_ok == 0
+    out_ok = json.loads(capsys.readouterr().out)
+    assert out_ok["healthy"] is True
+    assert out_ok["krittika_gate_ok"] is True
+    assert out_ok["ledger_ok"] is True
+
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.delenv("KRITTIKA_GATE_BIN", raising=False)
+    rc_bad = main(["doctor", "--ledger-db", str(db_path)])
+    assert rc_bad == 2
+    out_bad = json.loads(capsys.readouterr().out)
+    assert out_bad["healthy"] is False
+    assert out_bad["krittika_gate_ok"] is False
+    assert out_bad["remediation"] is not None

@@ -10,10 +10,9 @@ readme = "README.md"
 license = { file = "LICENSE" }
 authors = [{ name = "Soumyajit Ghosh", email = "jobsoumyajit6124@gmail.com" }]
 requires-python = ">=3.9"
-dependencies = []
+dependencies = ["krittika-gate @ git+https://github.com/somuai/krittika-gate.git"]
 
 [project.optional-dependencies]
-gate = ["krittika-gate @ git+https://github.com/somuai/krittika-gate.git"]
 dev = ["pytest>=8.0", "ruff>=0.6"]
 
 [project.scripts]
