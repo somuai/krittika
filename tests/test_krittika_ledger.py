@@ -233,3 +233,62 @@ def test_ledger_reap_quotas_metrics_and_install_hooks(tmp_path: Path) -> None:
     hook = fake_repo / ".git" / "hooks" / "pre-push"
     assert hook.is_file()
     assert "krittika-gate" in hook.read_text(encoding="utf-8")
+
+
+def test_setup_profile_and_feedback_loop(tmp_path: Path, capsys) -> None:
+    db_path = tmp_path / "ledger.db"
+    assert main(["setup", "--show", "--ledger-db", str(db_path)]) == 2
+    capsys.readouterr()
+
+    assert (
+        main(
+            [
+                "setup",
+                "--author",
+                "somuai",
+                "--max-files",
+                "3",
+                "--max-added-lines",
+                "120",
+                "--perf-budget",
+                "O(1)-memory",
+                "--test-cmd",
+                "pytest -q",
+                "--ledger-db",
+                str(db_path),
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()
+
+    assert (
+        main(
+            [
+                "feedback",
+                "--rating",
+                "5",
+                "--outcome",
+                "accepted",
+                "--lesson",
+                "Always run NO_PROXY for localhost test servers",
+                "--repo",
+                "PrefectHQ/prefect",
+                "--pr-number",
+                "24215",
+                "--ledger-db",
+                str(db_path),
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()
+
+    assert main(["setup", "--show", "--ledger-db", str(db_path)]) == 0
+    import json
+
+    shown = json.loads(capsys.readouterr().out)
+    assert shown["profile"]["author"] == "somuai"
+    assert shown["profile"]["perf_budget"] == "O(1)-memory"
+    assert shown["recent_feedback"][0]["rating"] == 5
+    assert "NO_PROXY" in shown["recent_feedback"][0]["lesson"]

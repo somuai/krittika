@@ -614,6 +614,49 @@ def build_parser() -> argparse.ArgumentParser:
         help="Path to SQLite consistency ledger (default: .krittika/ledger.db).",
     )
 
+    setup_cmd = sub.add_parser(
+        "setup",
+        help="Save or inspect critical startup onboarding preferences (budgets, perf, test cmd).",
+    )
+    setup_cmd.add_argument("--author", default=None, help="GitHub author handle.")
+    setup_cmd.add_argument("--max-files", type=int, default=4, help="Default max changed files budget.")
+    setup_cmd.add_argument("--max-added-lines", type=int, default=150, help="Default max added lines budget.")
+    setup_cmd.add_argument("--max-callers", type=int, default=20, help="Default max AST caller fanout.")
+    setup_cmd.add_argument(
+        "--perf-budget",
+        default="no-blocking-io-in-hot-path",
+        help="Performance/latency constraint for patches.",
+    )
+    setup_cmd.add_argument("--test-cmd", default=None, help="Default regression test command.")
+    setup_cmd.add_argument("--show", action="store_true", help="Show saved onboarding profile & feedback.")
+    setup_cmd.add_argument(
+        "--ledger-db",
+        type=Path,
+        default=Path(".krittika/ledger.db"),
+        help="Path to SQLite consistency ledger (default: .krittika/ledger.db).",
+    )
+
+    fb_cmd = sub.add_parser(
+        "feedback",
+        help="Record user feedback (rating, outcome, lesson) to continuously improve future runs.",
+    )
+    fb_cmd.add_argument("--rating", type=int, required=True, help="Quality rating from 1 to 5.")
+    fb_cmd.add_argument(
+        "--outcome",
+        required=True,
+        choices=["accepted", "revised", "rejected"],
+        help="Outcome of the PR/task.",
+    )
+    fb_cmd.add_argument("--lesson", required=True, help="Actionable lesson to apply on future runs.")
+    fb_cmd.add_argument("--repo", default=None, help="Optional owner/name repository.")
+    fb_cmd.add_argument("--pr-number", type=int, default=None, help="Optional PR number.")
+    fb_cmd.add_argument(
+        "--ledger-db",
+        type=Path,
+        default=Path(".krittika/ledger.db"),
+        help="Path to SQLite consistency ledger (default: .krittika/ledger.db).",
+    )
+
     return parser
 
 
@@ -748,6 +791,39 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return run_blast_radius(args)
     if args.command == "doctor":
         return _run_doctor(args)
+    if args.command == "setup":
+        from krittika.ledger import KrittikaLedger
+
+        with KrittikaLedger(args.ledger_db) as ledger:
+            if args.show:
+                profile = ledger.get_profile()
+                lessons = ledger.list_feedback(limit=5)
+                print(json.dumps({"profile": profile, "recent_feedback": lessons}, indent=2))
+                return 0 if profile is not None else 2
+            profile = {
+                "author": args.author,
+                "max_files": args.max_files,
+                "max_added_lines": args.max_added_lines,
+                "max_callers": args.max_callers,
+                "perf_budget": args.perf_budget,
+                "test_cmd": args.test_cmd,
+            }
+            ledger.save_profile(profile)
+            print(json.dumps({"saved": True, "profile": profile}, indent=2))
+            return 0
+    if args.command == "feedback":
+        from krittika.ledger import KrittikaLedger
+
+        with KrittikaLedger(args.ledger_db) as ledger:
+            ledger.record_feedback(
+                rating=args.rating,
+                outcome=args.outcome,
+                lesson=args.lesson,
+                repo=args.repo,
+                pr_number=args.pr_number,
+            )
+            print(json.dumps({"recorded": True, "recent_feedback": ledger.list_feedback(limit=3)}, indent=2))
+            return 0
     return 1
 
 

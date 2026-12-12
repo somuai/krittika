@@ -1,0 +1,6 @@
+interface:
+  display_name: "krittika-onboard"
+  short_description: "Critical startup Q&A, budget persistence, and continuous feedback loop."
+  default_prompt: "Run $krittika-onboard, persist answers via krittika setup, and capture krittika feedback."
+policy:
+  allow_implicit_invocation: false

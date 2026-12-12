@@ -91,6 +91,22 @@ class KrittikaLedger:
 
             CREATE INDEX IF NOT EXISTS idx_pr_submissions_repo_time
                 ON pr_submissions (repo, submitted_at);
+
+            CREATE TABLE IF NOT EXISTS user_profiles (
+                profile_id TEXT PRIMARY KEY,
+                payload TEXT NOT NULL,
+                updated_at REAL NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS feedback_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                repo TEXT,
+                pr_number INTEGER,
+                rating INTEGER NOT NULL,
+                outcome TEXT NOT NULL,
+                lesson TEXT NOT NULL,
+                created_at REAL NOT NULL
+            );
             """
         )
 
@@ -582,3 +598,81 @@ class KrittikaLedger:
             "closed_unmerged_30d": closed_unmerged_30d,
             "merge_rate_30d": merge_rate_30d,
         }
+
+    def save_profile(
+        self,
+        profile: dict[str, Any],
+        *,
+        profile_id: str = "default",
+        now: Optional[float] = None,
+    ) -> None:
+        """Persist onboarding preferences (author, budgets, perf constraints, test_cmd)."""
+        ts = time.time() if now is None else float(now)
+        self._conn.execute("BEGIN IMMEDIATE")
+        try:
+            self._conn.execute(
+                """
+                INSERT INTO user_profiles (profile_id, payload, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(profile_id) DO UPDATE SET
+                    payload = excluded.payload,
+                    updated_at = excluded.updated_at
+                """,
+                (profile_id, json.dumps(profile, sort_keys=True), ts),
+            )
+            self._conn.execute("COMMIT")
+        except Exception:
+            self._conn.execute("ROLLBACK")
+            raise
+
+    def get_profile(self, *, profile_id: str = "default") -> Optional[dict[str, Any]]:
+        """Load persisted onboarding preferences, or None if not configured yet."""
+        row = self._conn.execute(
+            "SELECT payload FROM user_profiles WHERE profile_id = ?",
+            (profile_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        parsed = json.loads(row["payload"])
+        return parsed if isinstance(parsed, dict) else None
+
+    def record_feedback(
+        self,
+        *,
+        rating: int,
+        outcome: str,
+        lesson: str,
+        repo: Optional[str] = None,
+        pr_number: Optional[int] = None,
+        now: Optional[float] = None,
+    ) -> None:
+        """Record structured user feedback (1-5 rating, outcome, lesson) for future runs."""
+        if not 1 <= int(rating) <= 5:
+            raise ValueError("rating must be between 1 and 5")
+        ts = time.time() if now is None else float(now)
+        self._conn.execute("BEGIN IMMEDIATE")
+        try:
+            self._conn.execute(
+                """
+                INSERT INTO feedback_events (repo, pr_number, rating, outcome, lesson, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (repo, pr_number, int(rating), outcome.strip().lower(), lesson.strip(), ts),
+            )
+            self._conn.execute("COMMIT")
+        except Exception:
+            self._conn.execute("ROLLBACK")
+            raise
+
+    def list_feedback(self, *, limit: int = 10) -> list[dict[str, Any]]:
+        """Return the most recent user feedback lessons."""
+        rows = self._conn.execute(
+            """
+            SELECT repo, pr_number, rating, outcome, lesson, created_at
+            FROM feedback_events
+            ORDER BY id DESC
+            LIMIT ?
+            """,
+            (int(limit),),
+        ).fetchall()
+        return [dict(r) for r in rows]
