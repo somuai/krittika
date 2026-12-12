@@ -564,6 +564,30 @@ def build_parser() -> argparse.ArgumentParser:
         help="Fail closed when GitHub X-RateLimit-Remaining drops below N (default: 100).",
     )
 
+    metrics_cmd = sub.add_parser(
+        "metrics",
+        help="Print 24h/30d throughput, merge rate, active claim, and circuit-breaker metrics.",
+    )
+    metrics_cmd.add_argument(
+        "--ledger-db",
+        type=Path,
+        default=Path(".krittika/ledger.db"),
+        help="Path to SQLite consistency ledger (default: .krittika/ledger.db).",
+    )
+    metrics_cmd.add_argument(
+        "--reap-expired",
+        action="store_true",
+        help="Reap expired issue claim leases before reporting metrics.",
+    )
+
+    hooks_cmd = sub.add_parser(
+        "install-hooks",
+        help="Install a deterministic pre-push git hook that runs krittika-gate check-diff.",
+    )
+    hooks_cmd.add_argument("--repo-dir", type=Path, default=Path("."), help="Target git repository root.")
+    hooks_cmd.add_argument("--base-ref", default="origin/main", help="Base ref for pre-push diff audit.")
+    hooks_cmd.add_argument("--gate-bin", default=None, help="Path to krittika-gate executable.")
+
     return parser
 
 
@@ -614,6 +638,39 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print(json.dumps({"error": "rate_limit_exceeded", "detail": str(exc)}), file=sys.stderr)
             return 1
         print(json.dumps(res, indent=2))
+        return 0
+    if args.command == "metrics":
+        from krittika.ledger import KrittikaLedger
+
+        with KrittikaLedger(args.ledger_db) as ledger:
+            reaped = ledger.reap_expired_claims() if args.reap_expired else 0
+            payload = ledger.get_metrics()
+            if args.reap_expired:
+                payload["reaped_claims"] = reaped
+        print(json.dumps(payload, indent=2))
+        return 0
+    if args.command == "install-hooks":
+        repo_dir = args.repo_dir.resolve()
+        hooks_dir = repo_dir / ".git" / "hooks"
+        if not hooks_dir.is_dir():
+            print(json.dumps({"error": f"Not a git repository: {repo_dir}"}), file=sys.stderr)
+            return 2
+        gate_bin = _resolve_gate_bin(args.gate_bin) or "krittika-gate"
+        hook_path = hooks_dir / "pre-push"
+        hook_script = (
+            "#!/usr/bin/env sh\n"
+            "set -eu\n"
+            f'BASE_REF="${{KRITTIKA_BASE_REF:-{args.base_ref}}}"\n'
+            'DIFF_FILE="$(mktemp)"\n'
+            "trap 'rm -f \"$DIFF_FILE\"' EXIT\n"
+            'git diff "${BASE_REF}...HEAD" > "$DIFF_FILE"\n'
+            'if [ -s "$DIFF_FILE" ]; then\n'
+            f'  "{gate_bin}" check-diff --diff-file "$DIFF_FILE" --repo-dir .\n'
+            "fi\n"
+        )
+        hook_path.write_text(hook_script, encoding="utf-8")
+        hook_path.chmod(0o755)
+        print(json.dumps({"installed": str(hook_path), "gate_bin": gate_bin, "base_ref": args.base_ref}))
         return 0
     return 1
 

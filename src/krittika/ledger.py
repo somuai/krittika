@@ -13,6 +13,8 @@ DEFAULT_CLAIM_TTL_SECONDS = 3600
 DEFAULT_COOLDOWN_SECONDS = 7 * 24 * 3600
 DEFAULT_CACHE_TTL_SECONDS = 300
 DEFAULT_MIN_RATE_LIMIT = 100
+DEFAULT_MAX_PRS_PER_REPO_PER_DAY = 2
+DEFAULT_GLOBAL_DAILY_PR_CAP = 1000
 CIRCUIT_FAILURE_THRESHOLD = 2
 FAILURE_OUTCOMES = frozenset({"closed_unmerged", "policy_block"})
 
@@ -76,6 +78,19 @@ class KrittikaLedger:
                 reset_at REAL,
                 updated_at REAL NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS pr_submissions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                repo TEXT NOT NULL,
+                issue_number INTEGER NOT NULL,
+                pr_number INTEGER,
+                outcome TEXT NOT NULL DEFAULT 'opened',
+                submitted_at REAL NOT NULL,
+                updated_at REAL NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_pr_submissions_repo_time
+                ON pr_submissions (repo, submitted_at);
             """
         )
 
@@ -392,3 +407,178 @@ class KrittikaLedger:
         if reset_at is not None and ts >= float(reset_at):
             return True
         return int(row["remaining"]) >= int(min_remaining)
+
+    def reap_expired_claims(self, *, now: Optional[float] = None) -> int:
+        """Delete expired issue claim leases so crashed workers never stall throughput."""
+        ts = time.time() if now is None else float(now)
+        self._conn.execute("BEGIN IMMEDIATE")
+        try:
+            cur = self._conn.execute(
+                "DELETE FROM issue_claims WHERE expires_at <= ?",
+                (ts,),
+            )
+            self._conn.execute("COMMIT")
+            return cur.rowcount
+        except Exception:
+            self._conn.execute("ROLLBACK")
+            raise
+
+    def record_pr_submission(
+        self,
+        repo: str,
+        issue_number: int,
+        pr_number: Optional[int] = None,
+        *,
+        outcome: str = "opened",
+        now: Optional[float] = None,
+    ) -> None:
+        """Record a PR submission for per-repo/global quota and merge-rate telemetry."""
+        ts = time.time() if now is None else float(now)
+        self._conn.execute("BEGIN IMMEDIATE")
+        try:
+            self._conn.execute(
+                """
+                INSERT INTO pr_submissions (repo, issue_number, pr_number, outcome, submitted_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (repo, int(issue_number), pr_number, outcome, ts, ts),
+            )
+            self._conn.execute("COMMIT")
+        except Exception:
+            self._conn.execute("ROLLBACK")
+            raise
+
+    def record_pr_outcome(
+        self,
+        repo: str,
+        issue_number: int,
+        outcome: str,
+        *,
+        pr_number: Optional[int] = None,
+        now: Optional[float] = None,
+    ) -> str:
+        """Update latest submission outcome and feed the repo circuit breaker."""
+        ts = time.time() if now is None else float(now)
+        self._conn.execute("BEGIN IMMEDIATE")
+        try:
+            row = self._conn.execute(
+                """
+                SELECT id FROM pr_submissions
+                WHERE repo = ? AND issue_number = ?
+                ORDER BY id DESC LIMIT 1
+                """,
+                (repo, int(issue_number)),
+            ).fetchone()
+            if row is not None:
+                self._conn.execute(
+                    """
+                    UPDATE pr_submissions
+                    SET outcome = ?, pr_number = COALESCE(?, pr_number), updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (outcome, pr_number, ts, row["id"]),
+                )
+            else:
+                self._conn.execute(
+                    """
+                    INSERT INTO pr_submissions (
+                        repo, issue_number, pr_number, outcome, submitted_at, updated_at
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (repo, int(issue_number), pr_number, outcome, ts, ts),
+                )
+            self._conn.execute("COMMIT")
+        except Exception:
+            self._conn.execute("ROLLBACK")
+            raise
+        return self.record_repo_outcome(repo, outcome, now=ts)
+
+    def can_submit_to_repo(
+        self,
+        repo: str,
+        *,
+        max_per_day: int = DEFAULT_MAX_PRS_PER_REPO_PER_DAY,
+        global_daily_cap: int = DEFAULT_GLOBAL_DAILY_PR_CAP,
+        now: Optional[float] = None,
+    ) -> tuple[bool, str]:
+        """Fail closed if repo circuit is open or 24h repo/global submission caps are reached."""
+        ts = time.time() if now is None else float(now)
+        if self.is_repo_open(repo, now=ts):
+            return False, "circuit_open"
+
+        day_ago = ts - 86400.0
+        repo_count = int(
+            self._conn.execute(
+                "SELECT COUNT(*) FROM pr_submissions WHERE repo = ? AND submitted_at >= ?",
+                (repo, day_ago),
+            ).fetchone()[0]
+        )
+        if repo_count >= int(max_per_day):
+            return False, "repo_daily_cap"
+
+        global_count = int(
+            self._conn.execute(
+                "SELECT COUNT(*) FROM pr_submissions WHERE submitted_at >= ?",
+                (day_ago,),
+            ).fetchone()[0]
+        )
+        if global_count >= int(global_daily_cap):
+            return False, "global_daily_cap"
+
+        return True, "ok"
+
+    def get_metrics(self, *, now: Optional[float] = None) -> dict[str, Any]:
+        """Return 24h/30d throughput, merge rate, active claim, and circuit-breaker metrics."""
+        ts = time.time() if now is None else float(now)
+        day_ago = ts - 86400.0
+        month_ago = ts - 30 * 86400.0
+
+        active_claims = int(
+            self._conn.execute(
+                "SELECT COUNT(*) FROM issue_claims WHERE expires_at > ?",
+                (ts,),
+            ).fetchone()[0]
+        )
+        open_circuits = int(
+            self._conn.execute(
+                "SELECT COUNT(*) FROM repo_circuits "
+                "WHERE state = 'OPEN' AND (cooldown_until IS NULL OR cooldown_until > ?)",
+                (ts,),
+            ).fetchone()[0]
+        )
+        submissions_24h = int(
+            self._conn.execute(
+                "SELECT COUNT(*) FROM pr_submissions WHERE submitted_at >= ?",
+                (day_ago,),
+            ).fetchone()[0]
+        )
+        submissions_30d = int(
+            self._conn.execute(
+                "SELECT COUNT(*) FROM pr_submissions WHERE submitted_at >= ?",
+                (month_ago,),
+            ).fetchone()[0]
+        )
+        merged_30d = int(
+            self._conn.execute(
+                "SELECT COUNT(*) FROM pr_submissions WHERE submitted_at >= ? AND outcome = 'merged'",
+                (month_ago,),
+            ).fetchone()[0]
+        )
+        closed_unmerged_30d = int(
+            self._conn.execute(
+                "SELECT COUNT(*) FROM pr_submissions WHERE submitted_at >= ? AND outcome = 'closed_unmerged'",
+                (month_ago,),
+            ).fetchone()[0]
+        )
+        resolved = merged_30d + closed_unmerged_30d
+        merge_rate_30d = round(merged_30d / resolved, 4) if resolved > 0 else None
+        return {
+            "active_claims": active_claims,
+            "open_circuits": open_circuits,
+            "submissions_24h": submissions_24h,
+            "submissions_30d": submissions_30d,
+            "merged_30d": merged_30d,
+            "closed_unmerged_30d": closed_unmerged_30d,
+            "merge_rate_30d": merge_rate_30d,
+        }

@@ -187,3 +187,49 @@ def test_scout_repos_respects_ledger_locks_circuit_cache_and_rate_limit(tmp_path
         ]
     )
     assert exit_code == 1
+
+
+def test_ledger_reap_quotas_metrics_and_install_hooks(tmp_path: Path) -> None:
+    db_path = tmp_path / "ledger.db"
+    now = 1_700_000_000.0
+    with KrittikaLedger(db_path) as ledger:
+        assert ledger.claim_issue("org/a", 1, "w1", ttl_seconds=10, now=now) is True
+        assert ledger.claim_issue("org/a", 2, "w2", ttl_seconds=100, now=now) is True
+        assert ledger.reap_expired_claims(now=now + 20) == 1
+        assert ledger.is_issue_claimed("org/a", 1, now=now + 20) is False
+        assert ledger.is_issue_claimed("org/a", 2, now=now + 20) is True
+
+        # Per-repo 24h cap and global daily cap
+        assert ledger.can_submit_to_repo("org/a", max_per_day=2, global_daily_cap=3, now=now) == (True, "ok")
+        ledger.record_pr_submission("org/a", 10, pr_number=100, now=now)
+        ledger.record_pr_submission("org/a", 11, pr_number=101, now=now)
+        assert ledger.can_submit_to_repo("org/a", max_per_day=2, global_daily_cap=3, now=now) == (
+            False,
+            "repo_daily_cap",
+        )
+        ledger.record_pr_submission("org/b", 12, pr_number=102, now=now)
+        assert ledger.can_submit_to_repo("org/c", max_per_day=2, global_daily_cap=3, now=now) == (
+            False,
+            "global_daily_cap",
+        )
+
+        # Outcome telemetry + circuit breaker integration
+        ledger.record_pr_outcome("org/a", 10, "merged", now=now + 1)
+        ledger.record_pr_outcome("org/a", 11, "closed_unmerged", now=now + 2)
+        metrics = ledger.get_metrics(now=now + 3)
+        assert metrics["submissions_24h"] == 3
+        assert metrics["submissions_30d"] == 3
+        assert metrics["merged_30d"] == 1
+        assert metrics["closed_unmerged_30d"] == 1
+        assert metrics["merge_rate_30d"] == 0.5
+
+    # CLI metrics
+    assert main(["metrics", "--ledger-db", str(db_path), "--reap-expired"]) == 0
+
+    # CLI install-hooks
+    fake_repo = tmp_path / "repo"
+    (fake_repo / ".git" / "hooks").mkdir(parents=True)
+    assert main(["install-hooks", "--repo-dir", str(fake_repo), "--gate-bin", "krittika-gate"]) == 0
+    hook = fake_repo / ".git" / "hooks" / "pre-push"
+    assert hook.is_file()
+    assert "krittika-gate" in hook.read_text(encoding="utf-8")
