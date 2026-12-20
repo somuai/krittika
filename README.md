@@ -4,10 +4,10 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/downloads/)
-[![Release v2.0.0](https://img.shields.io/badge/release-v2.0.0-emerald.svg)](https://github.com/somuai/krittika/releases/tag/v2.0.0)
+[![Release v2.1.0](https://img.shields.io/badge/release-v2.1.0-emerald.svg)](https://github.com/somuai/krittika/releases/tag/v2.1.0)
 [![GitHub Action](https://img.shields.io/badge/GitHub%20Marketplace-somuai%2Fkrittika%40v1-bf4520.svg)](https://github.com/marketplace/actions/krittika-gate-diff-audit)
 
-Krittika replaces advisory markdown checklists with **fail-closed deterministic gates** across the entire PR lifecycle — from critical startup onboarding (`krittika-onboard`) and zero-competition issue scouting to AST call-graph / blast-radius budgeting, isolated `git worktree` negative proof (`Red-on-Base -> Green-on-Patch`), multi-branch `/swarm` scoring, SQLite WAL fleet coordination (`1,000 PRs/day`), and CI/pre-push enforcement.
+Krittika replaces advisory markdown checklists with **fail-closed deterministic gates** across the entire build & PR lifecycle — from L6 yap-to-spec intake (`krittika intake` + `krittika-gate check-spec`) and critical startup onboarding (`krittika-onboard`) to guideline/policy enforcement (`krittika guidelines`), zero-competition scouting, GSoC 2027 readiness (`krittika gsoc` + `check-gsoc`), AST call-graph / blast-radius budgeting, isolated `git worktree` negative proof (`Red-on-Base -> Green-on-Patch`), multi-branch `/swarm` scoring, SQLite WAL fleet coordination (`1,000 PRs/day`), and CI/pre-push enforcement.
 
 ---
 
@@ -15,14 +15,17 @@ Krittika replaces advisory markdown checklists with **fail-closed deterministic 
 
 AI coding agents routinely skip steps in prose playbooks, fake test passes, introduce `time.sleep` / `setTimeout` race masks, or open PRs against issues that already have competing PRs. Krittika enforces every step in code:
 
+- **L6 Yap-to-Spec Intake & Prompt Gate (`krittika-intake` + `krittika intake` + `krittika-gate check-spec`)**: Turns unstructured brain dumps into normalized L6 engineering specs — filler stripping, 18-pattern glossary normalization, ambiguity/contradiction detection, brownfield repo stack/test-runner detection (`--repo-dir`), EARS acceptance criteria (`WHEN/IF/WHILE ... SHALL`), phased traceable `tasks.md`, and canonical `spec_sha256` pinning verified fail-closed by `check-spec`.
 - **Critical Startup Q&A & Feedback Loop (`krittika-onboard` + `krittika setup` / `feedback`)**: Asks 6 critical questions before starting (identity/policy, blast-radius budget, performance/latency budget, verification standard, env/proxy rules, post-task feedback), persists them in SQLite `user_profiles` / `feedback_events`, and automatically applies saved budgets to `krittika blast-radius`.
+- **Repo Guidelines & External-PR Ban Guard (`krittika guidelines`)**: Scans `CONTRIBUTING.md`, `AGENTS.md`, and PR templates before editing and blocks repositories that disable external PRs (e.g., `pydantic/pydantic`).
 - **Deterministic Pre-Flight Triage (`krittika scout` + `check-repo`)**: Filters out issues with competing PRs, open-PR author caps, or hardware/OS blockers before cloning.
+- **GSoC 2027 Readiness Track (`krittika gsoc` + `krittika-gsoc` + `krittika-gate check-gsoc`)**: Registers target orgs under a strict `<= 2` active-org cap, logs PRs & mentor interactions against a 3-PR milestone, scans AI policy docs, and requires a verified human-comprehension walkthrough (`docs/GSOC_2027_PLAYBOOK.md`).
 - **Quantitative Blast-Radius Gate (`krittika blast-radius`)**: Measures exact AST caller fanout (`--max-callers`) and unified diff size (`--max-files`, `--max-added-lines`), failing closed with exit code `2` on budget breach.
 - **Cryptographic Proof of Fix (`krittika prove`)**: Runs your regression test against an unpatched `git worktree` (`Red-on-Base`) and your patched checkout (`Green-on-Patch`), emitting a SHA-256-bound `.krittika/proof_receipt.json`.
 - **Full-File AST & Security Gate (`krittika-gate`)**: Inspects full post-patch files on disk (Python AST + JS/TS/YAML/MCP manifest checks) instead of brittle regexes on diff hunks.
 - **L5/L6 Scale Ledger (`KrittikaLedger` + `krittika metrics`)**: Indexed SQLite WAL atomic issue claim locks (`~0.078 ms/claim`), stale lease reaper (`0.69 ms` for 1,000 claims), 2-strike / 7-day repo circuit breaker, per-repo (`2/day`) & global (`1,000/day`) caps, ETag/TTL cache, and 30-day merge-rate telemetry (`0.57 ms`).
 - **Pre-Push Boundary Enforcement (`krittika install-hooks`)**: Installs an idempotent `.git/hooks/pre-push` hook that runs `krittika-gate check-diff` before any commit leaves your machine.
-- **Cross-Harness Native**: Bundles `krittika-gate` in `pyproject.toml`, verifies health via `krittika doctor`, and ships **14 proof-backed `SKILL.md` playbooks** with Codex `agents/openai.yaml` metadata, `npx skills add somuai/krittika`, Claude Code, Cursor, Antigravity, and GitHub Actions.
+- **Cross-Harness Native**: Bundles `krittika-gate` in `pyproject.toml`, verifies health via `krittika doctor`, and ships **16 proof-backed `SKILL.md` playbooks** with Codex `agents/openai.yaml` metadata, `npx skills add somuai/krittika`, Claude Code, Cursor, Antigravity, and GitHub Actions.
 
 ---
 
@@ -30,7 +33,8 @@ AI coding agents routinely skip steps in prose playbooks, fake test passes, intr
 
 ![Krittika Deterministic PR Pipeline](docs/assets/krittika-end-to-end-flow.png)
 
-1. **`krittika setup` & `krittika scout`** — Loads onboarding budgets & feedback lessons, discovers open issues, enforces per-repo open-PR caps and SQLite claim locks, and runs `krittika-gate check-repo`.
+0. **`krittika intake` -> `krittika-gate check-spec`** — Turns raw brain dumps into L6 questions, `spec.json`, `spec.md`, phased `tasks.md`, and hash-pinned `agent_prompt.md`, then fails closed on unquantified ambiguity, missing EARS coverage, unreferenced `REQ-*` IDs, or `spec_sha256` drift.
+1. **`krittika setup`, `guidelines`, & `scout`** — Loads onboarding budgets & feedback lessons, reads `CONTRIBUTING.md`/`AGENTS.md` (blocking external-PR bans), discovers open issues, enforces per-repo open-PR caps and SQLite claim locks, and runs `krittika-gate check-repo` (plus `krittika gsoc` / `check-gsoc` for GSoC targets).
 2. **`krittika trace` / `history`** — Maps Python AST call-graphs (`file:line`) and `git log` / `git blame` invariants before editing.
 3. **`krittika blast-radius`** — Checks AST caller fanout and diff budgets (`--max-callers`, `--max-files`, `--max-added-lines`, falling back to saved `setup` profile defaults) before and after editing.
 4. **`krittika prove`** — Executes the regression test in a detached `git worktree` at `base-ref` (must fail) and on `HEAD` (must pass), writing `.krittika/proof_receipt.json`.
@@ -45,7 +49,7 @@ AI coding agents routinely skip steps in prose playbooks, fake test passes, intr
 ### 1. Cross-Harness Skills & Unified CLI (`npx skills` / `uv`)
 
 ```bash
-# Install all 14 skills into Claude Code, Codex, Cursor, Antigravity, or OpenCode
+# Install all 16 skills into Claude Code, Codex, Cursor, Antigravity, or OpenCode
 npx skills add somuai/krittika
 
 # Or install directly as an Antigravity plugin
@@ -65,14 +69,16 @@ cd krittika
 ```
 
 `install.sh` installs:
-- All **14 modular `SKILL.md` playbooks** + Codex `agents/openai.yaml` metadata into `~/.agents/skills/<name>/`
+- All **16 modular `SKILL.md` playbooks** + Codex `agents/openai.yaml` metadata into `~/.agents/skills/<name>/`
 - Both `krittika` and `krittika-gate` CLIs via `uv tool install` (or `pip`)
 
-Verify installation, configure onboarding budgets, and install the local pre-push gate:
+Verify installation, configure onboarding budgets, turn a rough idea into a hash-pinned spec, and install the local pre-push gate:
 
 ```bash
 krittika doctor
 krittika setup --author <github_handle> --max-files 4 --max-added-lines 150 --max-callers 20
+krittika intake --text "users can export csv fast and retry failed webhooks safely" --repo-dir . --out-dir .krittika/spec
+krittika-gate check-spec --spec-file .krittika/spec/spec.json --require-ears --require-traceability --verify-hash <spec_sha256>
 krittika install-hooks --repo-dir .
 ```
 
@@ -80,8 +86,8 @@ krittika install-hooks --repo-dir .
 
 | Harness | Integration File | How It Works |
 | :--- | :--- | :--- |
-| **Claude Code** | [`.claude-plugin/plugin.json`](.claude-plugin/plugin.json) | Native plugin manifest registering all 14 Krittika skills |
-| **Cursor** | [`.cursor-plugin/plugin.json`](.cursor-plugin/plugin.json) | Native Cursor plugin manifest registering all 14 Krittika skills |
+| **Claude Code** | [`.claude-plugin/plugin.json`](.claude-plugin/plugin.json) | Native plugin manifest registering all 16 Krittika skills |
+| **Cursor** | [`.cursor-plugin/plugin.json`](.cursor-plugin/plugin.json) | Native Cursor plugin manifest registering all 16 Krittika skills |
 | **Codex** | `skills/*/agents/openai.yaml` | Explicit invocation policy & metadata (`$krittika-*`) |
 | **Antigravity** | [`AGENTS.md`](AGENTS.md) + `~/.agents/skills/` | Standing instructions + portable `SKILL.md` constellation |
 
@@ -125,8 +131,8 @@ When running parallel `/swarm` fleets at high daily volume, [`KrittikaLedger`](s
 
 | Repo | Role |
 | :--- | :--- |
-| **`somuai/krittika`** (this repo) | `krittika` CLI (`scout`, `trace`, `history`, `blast-radius`, `prove`, `verify`, `arena`, `pr-body`, `metrics`, `install-hooks`, `doctor`, `setup`, `feedback`), GitHub Action (`action.yml`), 14 skills, and SQLite WAL scale ledger |
-| [`somuai/krittika-gate`](https://github.com/somuai/krittika-gate) | Fail-closed deterministic enforcement CLI (`check-repo`, `check-diff`, `check-proof`, `check-mcp-manifest`, `audit-bundle`) |
+| **`somuai/krittika`** (this repo) | `krittika` CLI (`intake`, `guidelines`, `gsoc`, `scout`, `trace`, `history`, `blast-radius`, `prove`, `verify`, `arena`, `pr-body`, `metrics`, `install-hooks`, `doctor`, `setup`, `feedback`), GitHub Action (`action.yml`), 16 skills, [GSOC_2027_PLAYBOOK.md](docs/GSOC_2027_PLAYBOOK.md), [LAUNCH_KIT.md](docs/LAUNCH_KIT.md), and SQLite WAL scale ledger |
+| [`somuai/krittika-gate`](https://github.com/somuai/krittika-gate) | Fail-closed deterministic enforcement CLI (`check-spec`, `check-gsoc`, `check-repo`, `check-diff`, `check-proof`, `check-mcp-manifest`, `audit-bundle`) |
 | [`somuai/jev-pr-sec-bench`](https://github.com/somuai/jev-pr-sec-bench) | 192-case adversarial prompt-injection, MCP poisoning, and calibration benchmark |
 
 ---
@@ -135,9 +141,10 @@ When running parallel `/swarm` fleets at high daily volume, [`KrittikaLedger`](s
 
 ![Krittika vs. pstack](docs/assets/krittika-vs-pstack.png)
 
-| Dimension | Prose Playbooks (`pstack`) | Krittika (`somuai/krittika` `v2.0.0`) |
+| Dimension | Prose Playbooks (`pstack`) | Krittika (`somuai/krittika` `v2.1.0` + `main`) |
 | :--- | :--- | :--- |
 | **Enforcement Model** | Advisory markdown instructions; agents can skip or rationalize steps | Fail-closed deterministic CLI (`krittika`, `krittika-gate`) + `.git/hooks/pre-push` |
+| **Yap-to-Spec & Prompt Pinning** | Freeform prompt drafting | `krittika intake` (EARS + `tasks.md` + `spec_sha256`) verified by `krittika-gate check-spec` |
 | **Blast-Radius Control** | Prompt-only checklist | `krittika blast-radius` AST caller fanout + diff budget gate (auto-wired to `setup` profile, exits `2` on breach) |
 | **Proof of Fix** | Self-reported test output | `krittika prove` (`Red-on-Base -> Green-on-Patch` in isolated `git worktree` + `.krittika/proof_receipt.json`) |
 | **AST & Slop Detection** | Naive regex or prompt reminders (`0.4615` FPR on `45`-case ablation) | Full-file AST + context-aware deterministic gate (`1.00 F1 / 0.00 FPR`, `0.065 ms` p50) |
@@ -145,7 +152,7 @@ When running parallel `/swarm` fleets at high daily volume, [`KrittikaLedger`](s
 | **Onboarding & Feedback** | Conversational reflection with no persisted state | `krittika-onboard` + `krittika setup` / `feedback` persisted in SQLite and applied to runtime gates |
 | **Adversarial Security** | No built-in prompt-injection or MCP-poisoning benchmark | `0.0000 FAR` / `0.0628 ECE` across `192`-case `jev-pr-sec-bench` |
 | **CI Integration** | Manual / ad-hoc | `somuai/krittika@v1` GitHub Marketplace Action (`action.yml`) |
-| **Skills & Harness Support** | 62 prompt-only `SKILL.md` files + `agents/openai.yaml` | 14 performance- & proof-backed `SKILL.md` playbooks + `agents/openai.yaml` + `npx skills add somuai/krittika` + `krittika doctor` |
+| **Skills & Harness Support** | 62 prompt-only `SKILL.md` files + `agents/openai.yaml` | 16 performance- & proof-backed `SKILL.md` playbooks + `agents/openai.yaml` + `npx skills add somuai/krittika` + `krittika doctor` |
 
 ---
 
@@ -165,6 +172,9 @@ When running parallel `/swarm` fleets at high daily volume, [`KrittikaLedger`](s
 
 | Command | Purpose | Example |
 | :--- | :--- | :--- |
+| `krittika intake` | Turn raw brain dumps into L6 questions, EARS `spec.md`, phased `tasks.md`, and hash-pinned `agent_prompt.md` | `krittika intake --text "..." --repo-dir . --out-dir .krittika/spec --strict` |
+| `krittika guidelines` | Inspect repo `CONTRIBUTING.md`, `AGENTS.md`, and PR templates (fails closed on external-PR bans) | `krittika guidelines --repo-dir .` |
+| `krittika gsoc` | GSoC-only tracker (`target`, `log-pr`, `status`, `check-readiness`) with `<= 2` active-org cap | `krittika gsoc status` |
 | `krittika setup` | Save or inspect onboarding profile (`author`, budgets, `perf_budget`, `test_cmd`) & recent feedback | `krittika setup --author somuai --max-files 4 --max-added-lines 150` |
 | `krittika feedback` | Record `1-5` rating, outcome (`accepted`/`revised`/`rejected`), and lesson for future runs | `krittika feedback --rating 5 --outcome accepted --lesson "Use NO_PROXY for local test servers"` |
 | `krittika doctor` | Verify both `krittika` and `krittika-gate`, `git`, installed skills, and SQLite ledger health | `krittika doctor` |
@@ -183,6 +193,8 @@ When running parallel `/swarm` fleets at high daily volume, [`KrittikaLedger`](s
 
 | Command | Purpose | Example |
 | :--- | :--- | :--- |
+| `krittika-gate check-spec` | Gate `spec.json` / `spec.md` on open blockers, ambiguity, EARS coverage, `REQ-*` traceability, and `spec_sha256` pin | `krittika-gate check-spec --spec-file .krittika/spec/spec.json --require-ears --require-traceability --verify-hash <sha256>` |
+| `krittika-gate check-gsoc` | Scan repo AI policy docs, enforce `<= 2` active GSoC org cap, and verify PR/walkthrough hygiene | `krittika-gate check-gsoc --repo-dir . --active-gsoc-orgs 2 --walkthrough-verified` |
 | `krittika-gate check-repo` | Evaluate repo triage and issue eligibility before cloning | `krittika-gate check-repo --repo owner/name --issue 123` |
 | `krittika-gate check-diff` | Run AST anti-slop, security, blast-radius, and template verification | `krittika-gate check-diff --diff-file /tmp/pr.diff --repo-dir . --protect-workflows` |
 | `krittika-gate check-proof` | Verify `Red-on-Base -> Green-on-Patch` transcripts | `krittika-gate check-proof --red-log .krittika/red.log --green-log .krittika/green.log --diff-file /tmp/pr.diff` |
@@ -191,13 +203,15 @@ When running parallel `/swarm` fleets at high daily volume, [`KrittikaLedger`](s
 
 ---
 
-## 14 Proof-Backed Skills & `/swarm` Playbook
+## 16 Proof-Backed Skills & `/swarm` Playbook
 
 Every skill in `skills/` pairs a performance-grounded L6 workflow with deterministic `krittika` / `krittika-gate` enforcement and Codex `agents/openai.yaml` metadata:
 
 | Skill | Focus | Backed By |
 | :--- | :--- | :--- |
 | `krittika` | Master Red-on-Base → Green-on-Patch & `/swarm` workflow | `krittika doctor`, `check-repo`, `audit-bundle` |
+| `krittika-intake` | L6 yap-to-spec intake, EARS criteria, traceable `tasks.md`, and hash pinning | `krittika intake` & `krittika-gate check-spec` |
+| `krittika-gsoc` | GSoC 2027 2-org focus cap, mentor tracking & walkthrough readiness | `krittika gsoc` & `krittika-gate check-gsoc` |
 | `krittika-onboard` | 6 critical startup questions + continuous feedback loop | `krittika setup` & `krittika feedback` |
 | `krittika-scout` | 0-competition issue triage, author caps & infra viability | `krittika scout` & `KrittikaLedger` |
 | `krittika-how` | AST-grounded runtime call-path & hot-path tracing (`file:line`) | `krittika trace` |
@@ -223,7 +237,9 @@ When scaling across multiple issues with `/swarm`:
 
 | Release | Highlights |
 | :--- | :--- |
-| **`v2.0.0`** | Registered all 14 skills in `.claude-plugin` / `.cursor-plugin` manifests, wired `krittika setup` profile defaults directly into `krittika blast-radius`, added SQLite WAL scale indexes + 1,000-claim/3,000-PR benchmarks, and verified `35 passed` unit tests |
+| **`main` (unreleased)** | Added `krittika intake` (yap-to-spec, 18-pattern L6 glossary, brownfield `--repo-dir` inspection, EARS `WHEN/IF/WHILE ... SHALL`, phased traceable `tasks.md`, `spec_sha256` pin), `krittika gsoc` + `krittika-gsoc` (`docs/GSOC_2027_PLAYBOOK.md`, `docs/LAUNCH_KIT.md`), registered all **16 skills** in `.claude-plugin` / `.cursor-plugin` manifests, and paired with `krittika-gate` `check-spec` + `check-gsoc` (`46` unit tests passing) |
+| **`v2.1.0`** | Added `krittika guidelines` (`CONTRIBUTING.md` / `AGENTS.md` / PR template inspection) and blocked repositories that disable external contributions (e.g., `pydantic/pydantic`) |
+| **`v2.0.0`** | Registered 14 skills in `.claude-plugin` / `.cursor-plugin` manifests, wired `krittika setup` profile defaults directly into `krittika blast-radius`, added SQLite WAL scale indexes + 1,000-claim/3,000-PR benchmarks, and verified `35 passed` unit tests |
 | **`v1.9.0`** | Added `krittika setup` / `krittika feedback` SQLite persistence, new `krittika-onboard` skill (6 critical startup questions), and deepened performance playbooks |
 | **`v1.8.0`** | Bundled `krittika-gate` directly in `pyproject.toml` dependencies, added sibling binary resolution + `krittika doctor`, and regenerated editorial `diagram-design` visuals |
 | **`v1.7.0`** | Added `krittika blast-radius` AST fanout & diff budget CLI, 7 new proof-backed `SKILL.md` playbooks, and Codex `agents/openai.yaml` metadata |
