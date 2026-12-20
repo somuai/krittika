@@ -1,0 +1,4 @@
+interface:
+  display_name: "Krittika Intake"
+  short_description: "L6 yap-to-spec intake and structured AI-agent prompt compiler"
+  default_prompt: "Use $krittika-intake to turn my raw brain dump into L6 clarifying questions, a normalized engineering glossary, spec.md, and a krittika-gate verified agent prompt."

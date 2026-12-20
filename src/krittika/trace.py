@@ -17,7 +17,11 @@ _SKIP_DIRS = frozenset(
         "__pycache__",
         ".pytest_cache",
         ".ruff_cache",
+        ".mypy_cache",
+        ".nox",
+        ".eggs",
         "node_modules",
+        "site-packages",
         ".tox",
         "build",
         "dist",
@@ -135,7 +139,7 @@ def _iter_python_files(repo_dir: Path) -> List[Path]:
     """Return sorted Python files under repo_dir, skipping cache/VCS directories."""
     py_files: List[Path] = []
     for root, dirs, files in os.walk(repo_dir):
-        dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS)
+        dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS and not d.endswith(".egg-info"))
         for filename in sorted(files):
             if filename.endswith(".py"):
                 py_files.append(Path(root) / filename)
@@ -155,6 +159,8 @@ def _collect_references(
     for py_file in _iter_python_files(repo_dir):
         try:
             source = py_file.read_text(encoding="utf-8")
+            if target_name not in source:
+                continue
             tree = ast.parse(source, filename=str(py_file))
         except (OSError, UnicodeDecodeError, SyntaxError):
             continue

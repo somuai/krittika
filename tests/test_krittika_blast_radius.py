@@ -157,7 +157,7 @@ def test_plugin_manifests_register_all_skills() -> None:
         for p in (repo_root / "skills").iterdir()
         if p.is_dir() and (p / "SKILL.md").exists()
     }
-    assert len(expected) == 14
+    assert len(expected) == 16
     for rel in (".claude-plugin/plugin.json", ".cursor-plugin/plugin.json"):
         manifest = json.loads((repo_root / rel).read_text(encoding="utf-8"))
         assert set(manifest["skills"]) == expected

@@ -691,6 +691,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--include-snippets", action="store_true", help="Include leading guideline text snippets in output."
     )
 
+    from krittika.gsoc import register_gsoc_parser
+    from krittika.intake import register_intake_parser
+
+    register_gsoc_parser(sub)
+    register_intake_parser(sub)
+
     return parser
 
 
@@ -902,6 +908,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         from krittika.guidelines import run_guidelines
 
         return run_guidelines(args)
+    if args.command == "gsoc":
+        from krittika.gsoc import run_gsoc
+
+        return run_gsoc(args)
+    if args.command == "intake":
+        from krittika.intake import run_intake_command
+
+        return run_intake_command(args)
     return 1
 
 

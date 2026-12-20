@@ -23,6 +23,8 @@
     "./skills/krittika-principles",
     "./skills/krittika-statechart",
     "./skills/krittika-interrogate",
-    "./skills/krittika-formal-verify"
+    "./skills/krittika-formal-verify",
+    "./skills/krittika-gsoc",
+    "./skills/krittika-intake"
   ]
 }
